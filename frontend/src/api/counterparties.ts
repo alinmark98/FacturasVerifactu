@@ -65,4 +65,8 @@ export const customersApi = {
     const { data } = await apiClient.put(`/customers/${id}`, payload)
     return data
   },
+
+  delete: async (id: string): Promise<void> => {
+    await apiClient.delete(`/customers/${id}`)
+  },
 }

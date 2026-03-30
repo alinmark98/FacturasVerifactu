@@ -1,39 +1,80 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useState, useEffect } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useForm, useFieldArray, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Trash2, CheckCircle2 } from 'lucide-react'
+import { Trash2, CheckCircle2, FileText, X, AlertTriangle } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { CounterpartySelector } from '../../components/counterparties/CounterpartySelector'
+import { InvoiceReferenceSelector } from '../../components/invoices/InvoiceReferenceSelector'
 import { useCreateInvoice } from '../../hooks/useInvoices'
+import { invoicesApi } from '../../api/invoices'
 import { useAuthStore } from '../../store/authStore'
-import { formatEuro } from '../../utils/formatters'
-import type { TaxType } from '../../types/invoice.types'
+import { formatEuro, formatDate } from '../../utils/formatters'
+import type { TaxType, InvoiceSummary } from '../../types/invoice.types'
 
-// Map VAT rate to backend TaxType (IVA/IGIC/IPSI) — mainland Spain = IVA
-function rateToTaxType(_rate: number): TaxType {
-  return 'IVA'
-}
+function rateToTaxType(_rate: number): TaxType { return 'IVA' }
+
+// ── Invoice type options ──────────────────────────────────────────────────────
+
+type InvoiceCategory = 'standard' | 'simplified' | 'rectifying'
+
+const CATEGORY_OPTIONS: { value: InvoiceCategory; label: string; description: string }[] = [
+  { value: 'standard',   label: 'Estándar',      description: 'Factura completa (F1)' },
+  { value: 'simplified', label: 'Simplificada',  description: 'Para operaciones ≤ 400 € (F2)' },
+  { value: 'rectifying', label: 'Rectificativa', description: 'Corrige una factura emitida' },
+]
+
+const RECTIFY_TYPE_OPTIONS: { value: string; label: string; hint: string }[] = [
+  { value: 'R1', label: 'Error de contenido',    hint: 'Error en datos o base legal de la factura original' },
+  { value: 'R2', label: 'Insolvencia (Art. 80.1)', hint: 'Deudor declarado en concurso de acreedores' },
+  { value: 'R3', label: 'Crédito incobrable (Art. 80.2)', hint: 'Crédito total o parcialmente incobrable' },
+]
+
+// ── Zod schema ────────────────────────────────────────────────────────────────
 
 const lineSchema = z.object({
-  description:    z.string().min(1, 'Obligatorio'),
-  quantity:       z.coerce.number().positive('Cantidad > 0'),
-  unitPrice:      z.coerce.number().min(0),
-  vatRate:        z.coerce.number().refine((v) => [0, 4, 10, 21].includes(v), 'IVA inválido'),
-  discountRate:   z.coerce.number().min(0).max(100).default(0),
+  description:  z.string().min(1, 'Obligatorio'),
+  quantity:     z.coerce.number().positive('Cantidad > 0'),
+  unitPrice:    z.coerce.number().min(0),
+  vatRate:      z.coerce.number().refine((v) => [0, 4, 10, 21].includes(v), 'IVA inválido'),
+  discountRate: z.coerce.number().min(0).max(100).default(0),
 })
 
 const schema = z.object({
-  customerId:  z.string().uuid('Selecciona un cliente'),
-  seriesCode:  z.string().min(1, 'Obligatorio').max(10),
-  invoiceType: z.string().default('F1'),
-  issueDate:   z.string().min(1, 'Obligatorio'),
-  notes:       z.string().optional(),
-  lines:       z.array(lineSchema).min(1),
+  // customerId is required for standard/simplified; for rectifying it is set
+  // programmatically from the original invoice and validated via the disabled
+  // submit button guard (isRectifying && !originalInvoice).
+  customerId:          z.string().optional(),
+  seriesCode:          z.string().min(1, 'Obligatorio').max(10),
+  category:            z.enum(['standard', 'simplified', 'rectifying']),
+  rectifyType:         z.string().optional(),
+  issueDate:           z.string().min(1, 'Obligatorio'),
+  notes:               z.string().optional(),
+  rectificationReason: z.string().optional(),
+  lines:               z.array(lineSchema).min(1),
+}).superRefine((data, ctx) => {
+  // Customer required only for non-rectifying invoices
+  if (data.category !== 'rectifying') {
+    const valid = !!data.customerId && z.string().uuid().safeParse(data.customerId).success
+    if (!valid) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Selecciona un cliente',
+        path: ['customerId'],
+      })
+    }
+  }
+  if (data.category === 'rectifying' && !data.rectificationReason?.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Indica el motivo de la rectificación',
+      path: ['rectificationReason'],
+    })
+  }
 })
 
 type FormValues = z.infer<typeof schema>
@@ -45,26 +86,34 @@ const VAT_OPTIONS = [
   { value: 0,  label: '0% (exento)' },
 ]
 
-const INVOICE_TYPE_OPTIONS = [
-  { value: 'F1', label: 'F1 — Factura completa' },
-  { value: 'F2', label: 'F2 — Factura simplificada' },
-  { value: 'R1', label: 'R1 — Rectificativa (error jurídico)' },
-  { value: 'R2', label: 'R2 — Rectificativa (Art. 80.1)' },
-  { value: 'R3', label: 'R3 — Rectificativa (Art. 80.2)' },
-]
+function categoryToInvoiceType(category: InvoiceCategory, rectifyType?: string): string {
+  if (category === 'simplified') return 'F2'
+  if (category === 'rectifying') return rectifyType ?? 'R1'
+  return 'F1'
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
 
 export default function InvoiceCreatePage() {
-  const navigate      = useNavigate()
-  const createInvoice = useCreateInvoice()
-  const issuerId      = useAuthStore((s) => s.user?.tenantId ?? '')
+  const navigate        = useNavigate()
+  const [searchParams]  = useSearchParams()
+  const rectifyId       = searchParams.get('rectify') // invoice ID to rectify, if any
+  const createInvoice   = useCreateInvoice()
+  const issuerId        = useAuthStore((s) => s.user?.tenantId ?? '')
   const [createdId, setCreatedId] = useState<string | null>(null)
 
-  const { register, control, handleSubmit, watch, formState: { errors } } =
+  // The full InvoiceSummary of the invoice being rectified
+  const [originalInvoice, setOriginalInvoice] = useState<InvoiceSummary | null>(null)
+  // Whether we're loading the original invoice detail (for line pre-fill)
+  const [loadingOriginal, setLoadingOriginal] = useState(false)
+
+  const { register, control, handleSubmit, watch, setValue, formState: { errors } } =
     useForm<FormValues>({
       resolver: zodResolver(schema),
       defaultValues: {
-        seriesCode:  'F',
-        invoiceType: 'F1',
+        seriesCode:  rectifyId ? 'R' : 'F',
+        category:    rectifyId ? 'rectifying' : 'standard',
+        rectifyType: 'R1',
         issueDate:   new Date().toISOString().split('T')[0],
         lines: [{ description: '', quantity: 1, unitPrice: 0, vatRate: 21, discountRate: 0 }],
       },
@@ -73,8 +122,84 @@ export default function InvoiceCreatePage() {
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
   const lines      = watch('lines')
   const seriesCode = watch('seriesCode')
+  const category   = watch('category')
+  const rectifyType = watch('rectifyType')
 
-  const totals = lines.reduce(
+  const isRectifying = category === 'rectifying'
+
+  // Auto-load invoice when arriving from ?rectify=<id>
+  useEffect(() => {
+    if (!rectifyId) return
+    invoicesApi.getById(rectifyId).then((detail) => {
+      // Build a minimal InvoiceSummary from InvoiceDetail
+      const summary: InvoiceSummary = {
+        id:               detail.id,
+        invoiceNumber:    detail.invoiceNumber,
+        seriesCode:       detail.seriesCode,
+        invoiceType:      detail.invoiceType,
+        status:           detail.status,
+        issueDate:        detail.issueDate,
+        totalAmount:      detail.totalAmount,
+        totalTaxableBase: detail.totalTaxableBase,
+        totalTaxAmount:   detail.totalTaxAmount,
+        currencyCode:     detail.currencyCode,
+        createdAt:        detail.createdAt,
+        customerName:     detail.customerName,
+        customerTaxId:    detail.customerTaxId,
+      }
+      setOriginalInvoice(summary)
+      setValue('customerId', detail.customerId)
+      setValue('lines', detail.lines.map((l) => ({
+        description:  l.description,
+        quantity:     l.quantity,
+        unitPrice:    l.unitPriceWithoutTax,
+        vatRate:      l.taxRate,
+        discountRate: l.discountRate,
+      })))
+    }).catch(() => { /* silently ignore — user can select manually */ })
+  }, [rectifyId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // When original invoice is selected: auto-fill customer + lines
+  const handleOriginalInvoiceSelect = async (inv: InvoiceSummary | null) => {
+    setOriginalInvoice(inv)
+    if (!inv) return
+
+    // Auto-fill customer
+    setValue('customerId', inv.id) // placeholder until we fetch detail
+
+    setLoadingOriginal(true)
+    try {
+      const detail = await invoicesApi.getById(inv.id)
+      setValue('customerId', detail.customerId)
+      setValue('lines', detail.lines.map((l) => ({
+        description:  l.description,
+        quantity:     l.quantity,
+        unitPrice:    l.unitPriceWithoutTax,
+        vatRate:      l.taxRate,
+        discountRate: l.discountRate,
+      })))
+    } catch {
+      // If detail fetch fails just keep the selector showing error state
+    } finally {
+      setLoadingOriginal(false)
+    }
+  }
+
+  // When switching category, reset related state
+  useEffect(() => {
+    if (!isRectifying) {
+      setOriginalInvoice(null)
+      setValue('customerId', '')
+      // Restore default series for normal invoices
+      const current = watch('seriesCode')
+      if (current === 'R') setValue('seriesCode', 'F')
+    } else {
+      // Suggest 'R' as series prefix for rectifying invoices
+      setValue('seriesCode', 'R')
+    }
+  }, [isRectifying]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const totals = (lines ?? []).reduce(
     (acc, l) => {
       const net = (l.quantity || 0) * (l.unitPrice || 0) * (1 - (l.discountRate || 0) / 100)
       const vat = net * ((l.vatRate ?? 21) / 100)
@@ -84,13 +209,16 @@ export default function InvoiceCreatePage() {
   )
 
   const onSubmit = async (values: FormValues) => {
+    const invoiceType = categoryToInvoiceType(values.category, values.rectifyType)
     const result = await createInvoice.mutateAsync({
       issuerId,
-      customerId:  values.customerId,
-      seriesCode:  values.seriesCode.toUpperCase(),
-      invoiceType: values.invoiceType,
-      issueDate:   new Date(values.issueDate).toISOString(),
-      notes:       values.notes || undefined,
+      customerId:          values.customerId,
+      seriesCode:          values.seriesCode.toUpperCase(),
+      invoiceType,
+      issueDate:           new Date(values.issueDate).toISOString(),
+      notes:               values.notes || undefined,
+      rectifiedInvoiceId:  isRectifying ? originalInvoice?.id : undefined,
+      rectificationReason: isRectifying ? values.rectificationReason : undefined,
       lines: values.lines.map((l) => ({
         description:         l.description,
         quantity:            l.quantity,
@@ -103,6 +231,7 @@ export default function InvoiceCreatePage() {
     setCreatedId(result.id)
   }
 
+  // ── Success screen ───────────────────────────────────────────────────────────
   if (createdId) {
     return (
       <motion.div
@@ -118,10 +247,32 @@ export default function InvoiceCreatePage() {
         >
           <CheckCircle2 className="h-10 w-10 text-primary" />
         </motion.div>
-        <h1 className="text-[24px] font-semibold text-on-surface mb-2">Borrador creado</h1>
-        <p className="text-[14px] text-on-surface-variant mb-8 max-w-xs">
-          La factura ha quedado guardada como borrador. Emítela para registrarla en VeriFactu.
+        <h1 className="text-[24px] font-semibold text-on-surface mb-2">
+          {rectifyId ? 'Rectificativa creada' : 'Borrador creado'}
+        </h1>
+        <p className="text-[14px] text-on-surface-variant mb-6 max-w-xs">
+          {rectifyId
+            ? 'Paso 1 completado. Emite esta rectificativa y después crea la nueva factura correcta.'
+            : 'La factura ha quedado guardada como borrador. Emítela para registrarla en VeriFactu.'}
         </p>
+
+        {/* Step 2 reminder when rectifying */}
+        {rectifyId && (
+          <div className="mb-6 max-w-sm w-full bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-left">
+            <p className="text-[12px] font-semibold text-amber-800 uppercase tracking-wider mb-1.5">Paso 2 pendiente</p>
+            <p className="text-[13px] text-amber-700 leading-relaxed mb-3">
+              Crea ahora una nueva factura estándar dirigida al cliente correcto con los datos correctos.
+            </p>
+            <button
+              onClick={() => navigate('/invoices/new')}
+              className="flex items-center gap-1.5 text-[13px] font-semibold text-amber-800 hover:text-amber-900 transition-colors"
+            >
+              <Icon name="add" size={14} className="text-amber-700" />
+              Crear factura correcta
+            </button>
+          </div>
+        )}
+
         <div className="flex gap-3">
           <button
             onClick={() => navigate('/invoices')}
@@ -141,6 +292,7 @@ export default function InvoiceCreatePage() {
     )
   }
 
+  // ── Form ────────────────────────────────────────────────────────────────────
   return (
     <div className="max-w-2xl mx-auto pb-28">
       {/* Header */}
@@ -153,92 +305,342 @@ export default function InvoiceCreatePage() {
         </button>
         <div>
           <h1 className="text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
-            Nueva factura
+            {rectifyId ? 'Rectificar factura' : 'Nueva factura'}
           </h1>
-          <p className="text-[13px] text-on-surface-variant mt-1">Rellena los datos y guarda el borrador</p>
+          <p className="text-[13px] text-on-surface-variant mt-1">
+            {rectifyId ? 'Paso 1 de 2 — crea la rectificativa' : 'Rellena los datos y guarda el borrador'}
+          </p>
         </div>
       </div>
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
 
-        {/* Client + Dates */}
+        {/* ── Tipo de factura ──────────────────────────────────────────────── */}
         <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
-          <div className="flex items-center gap-3 mb-6">
+          <div className="flex items-center gap-3 mb-5">
             <div className="w-1 h-6 bg-primary rounded-full" />
-            <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">Para quién es</p>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">
+              Tipo de factura
+            </p>
           </div>
 
           <Controller
-            name="customerId"
+            name="category"
             control={control}
             render={({ field }) => (
-              <div className="flex flex-col gap-1.5 mb-5">
-                <label className="text-[13px] font-medium text-on-surface-variant">
-                  Cliente <span className="text-error">*</span>
-                </label>
-                <CounterpartySelector
-                  value={field.value}
-                  onChange={field.onChange}
-                  error={errors.customerId?.message}
-                />
+              <div className="grid grid-cols-3 gap-3">
+                {CATEGORY_OPTIONS.map((opt) => {
+                  const active = field.value === opt.value
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => field.onChange(opt.value)}
+                      className={`
+                        flex flex-col items-start p-4 rounded-xl border-2 transition-all text-left
+                        ${active
+                          ? opt.value === 'rectifying'
+                            ? 'border-amber-400 bg-amber-50/60'
+                            : 'border-primary bg-primary-fixed/20'
+                          : 'border-outline-variant/20 hover:border-outline-variant/50 hover:bg-surface-container-low'
+                        }
+                      `}
+                    >
+                      <span className={`text-[13.5px] font-semibold mb-0.5 ${
+                        active
+                          ? opt.value === 'rectifying' ? 'text-amber-700' : 'text-primary'
+                          : 'text-on-surface'
+                      }`}>
+                        {opt.label}
+                      </span>
+                      <span className="text-[11px] text-on-surface-variant leading-snug">
+                        {opt.description}
+                      </span>
+                    </button>
+                  )
+                })}
               </div>
             )}
           />
-
-          <div className="grid grid-cols-2 gap-4">
-            <Input
-              label="Fecha de emisión"
-              type="date"
-              required
-              error={errors.issueDate?.message}
-              {...register('issueDate')}
-            />
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[13px] font-medium text-on-surface-variant">
-                Tipo de factura
-              </label>
-              <select
-                {...register('invoiceType')}
-                className="h-12 w-full rounded-xl border border-outline-variant/20 bg-surface-container-lowest px-3 text-[13px] text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
-              >
-                {INVOICE_TYPE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
         </div>
 
-        {/* Numeración */}
-        <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-1 h-6 bg-primary rounded-full" />
-            <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">Numeración</p>
-          </div>
-          <div className="grid grid-cols-2 gap-4 items-end">
-            <Input
-              label="Serie"
-              required
-              placeholder="F"
-              error={errors.seriesCode?.message}
-              {...register('seriesCode')}
+        {/* ── Sección rectificativa ────────────────────────────────────────── */}
+        <AnimatePresence>
+          {isRectifying && (
+            <motion.div
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="bg-amber-50/70 rounded-xl p-8 border border-amber-200/60"
+            >
+              {/* 2-step process banner — shown when arriving from the Rectificar button */}
+              {rectifyId && (
+                <div className="mb-5 rounded-xl bg-white border border-amber-200 overflow-hidden">
+                  <div className="px-4 py-3 bg-amber-100/60 border-b border-amber-200 flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-700 flex-shrink-0" />
+                    <p className="text-[13px] font-semibold text-amber-900">
+                      Proceso obligatorio en 2 pasos
+                    </p>
+                  </div>
+                  <div className="px-4 py-3 space-y-2.5">
+                    <div className="flex items-start gap-3">
+                      <span className="h-5 w-5 rounded-full bg-amber-500 text-white text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">1</span>
+                      <p className="text-[12.5px] text-gray-700 leading-relaxed">
+                        <strong>Esta factura rectificativa</strong> va dirigida al mismo cliente que la original y la anula fiscalmente. Las líneas se han pre-cargado — modifícalas para reflejar la corrección (normalmente dejando los importes a 0).
+                      </p>
+                    </div>
+                    <div className="flex items-start gap-3">
+                      <span className="h-5 w-5 rounded-full bg-gray-400 text-white text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">2</span>
+                      <p className="text-[12.5px] text-gray-500 leading-relaxed">
+                        Tras guardar esta rectificativa, <strong>crea una nueva factura estándar</strong> con los datos correctos (p.ej. el cliente correcto).
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Warning header */}
+              <div className="flex items-start gap-3 mb-6">
+                <div className="h-8 w-8 rounded-lg bg-amber-100 flex items-center justify-center flex-shrink-0 mt-0.5">
+                  <AlertTriangle className="h-4 w-4 text-amber-600" />
+                </div>
+                <div>
+                  <p className="text-[14px] font-semibold text-amber-900">Factura rectificativa</p>
+                  <p className="text-[12.5px] text-amber-700 mt-0.5 leading-relaxed">
+                    Una factura rectificativa corrige errores en una factura ya emitida. Selecciona la factura original y explica el motivo.
+                  </p>
+                </div>
+              </div>
+
+              {/* Sub-type selector */}
+              <div className="mb-5">
+                <label className="text-[12px] font-semibold text-amber-800 uppercase tracking-wider mb-2 block">
+                  Tipo de rectificación
+                </label>
+                <Controller
+                  name="rectifyType"
+                  control={control}
+                  render={({ field }) => (
+                    <div className="space-y-2">
+                      {RECTIFY_TYPE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => field.onChange(opt.value)}
+                          className={`w-full flex items-start gap-3 p-3.5 rounded-xl border text-left transition-all ${
+                            field.value === opt.value
+                              ? 'border-amber-400 bg-white shadow-sm'
+                              : 'border-amber-200/60 bg-white/50 hover:bg-white hover:border-amber-300'
+                          }`}
+                        >
+                          <div className={`h-4 w-4 rounded-full border-2 flex-shrink-0 mt-0.5 flex items-center justify-center transition-all ${
+                            field.value === opt.value ? 'border-amber-500' : 'border-amber-300'
+                          }`}>
+                            {field.value === opt.value && (
+                              <div className="h-2 w-2 rounded-full bg-amber-500" />
+                            )}
+                          </div>
+                          <div>
+                            <p className="text-[13px] font-semibold text-gray-800">
+                              <span className="font-mono text-amber-700 mr-1.5">{opt.value}</span>
+                              {opt.label}
+                            </p>
+                            <p className="text-[11.5px] text-gray-500 mt-0.5">{opt.hint}</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                />
+              </div>
+
+              {/* Invoice picker */}
+              <div className="mb-5">
+                <label className="text-[12px] font-semibold text-amber-800 uppercase tracking-wider mb-2 block">
+                  Factura original a rectificar <span className="text-red-500">*</span>
+                </label>
+
+                {!originalInvoice ? (
+                  <InvoiceReferenceSelector
+                    value={originalInvoice}
+                    onChange={handleOriginalInvoiceSelect}
+                  />
+                ) : (
+                  /* Selected invoice summary card */
+                  <div className="bg-white rounded-xl border border-amber-300/60 shadow-sm overflow-hidden">
+                    <div className="flex items-center justify-between px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <div className="h-9 w-9 rounded-lg bg-blue-50 flex items-center justify-center flex-shrink-0">
+                          <FileText className="h-4 w-4 text-blue-600" />
+                        </div>
+                        <div>
+                          <p className="text-[14px] font-semibold text-gray-900 font-mono">
+                            {originalInvoice.seriesCode}-{originalInvoice.invoiceNumber}
+                          </p>
+                          <p className="text-[12px] text-gray-500 mt-0.5">
+                            {originalInvoice.customerName} · {formatDate(originalInvoice.issueDate)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <p className="text-[13px] font-semibold text-gray-800 tabular-nums">
+                            {formatEuro(originalInvoice.totalAmount)}
+                          </p>
+                          <p className="text-[11px] text-gray-400 mt-0.5">importe original</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => { setOriginalInvoice(null); setValue('customerId', ''); }}
+                          className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-600 transition-colors"
+                          title="Cambiar factura"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                    {loadingOriginal && (
+                      <div className="px-4 pb-3 flex items-center gap-2 text-[12px] text-gray-400">
+                        <div className="h-3 w-3 border border-blue-400 border-t-transparent rounded-full animate-spin" />
+                        Cargando líneas de la factura original...
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isRectifying && !originalInvoice && (
+                  <p className="mt-1.5 text-[12px] text-amber-700">
+                    Debes seleccionar la factura que quieres rectificar.
+                  </p>
+                )}
+              </div>
+
+              {/* Reason */}
+              <div>
+                <label className="text-[12px] font-semibold text-amber-800 uppercase tracking-wider mb-2 block">
+                  Motivo de la rectificación <span className="text-red-500">*</span>
+                </label>
+                <input
+                  {...register('rectificationReason')}
+                  placeholder="Ej: Error en el tipo de IVA aplicado a los servicios de consultoría"
+                  className={`w-full h-12 px-4 rounded-xl border text-[13.5px] bg-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-amber-400/40 focus:border-amber-400 transition-all ${
+                    errors.rectificationReason ? 'border-red-300' : 'border-amber-200/80'
+                  }`}
+                />
+                {errors.rectificationReason && (
+                  <p className="mt-1.5 text-[12px] text-red-600">
+                    {errors.rectificationReason.message}
+                  </p>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ── Para quién es (solo facturas no rectificativas) ──────────────── */}
+        {!isRectifying && (
+          <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="w-1 h-6 bg-primary rounded-full" />
+              <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">
+                Para quién es
+              </p>
+            </div>
+
+            <Controller
+              name="customerId"
+              control={control}
+              render={({ field }) => (
+                <div className="flex flex-col gap-1.5 mb-5">
+                  <label className="text-[13px] font-medium text-on-surface-variant">
+                    Cliente <span className="text-error">*</span>
+                  </label>
+                  <CounterpartySelector
+                    value={field.value}
+                    onChange={field.onChange}
+                    error={errors.customerId?.message}
+                  />
+                </div>
+              )}
             />
-            <div className="flex flex-col gap-1.5 pb-0.5">
-              <span className="text-[13px] font-medium text-on-surface-variant">Número de factura</span>
-              <div className="h-12 flex items-center px-4 rounded-xl border border-outline-variant/20 bg-surface-container text-[13px] text-on-surface-variant select-none">
-                {seriesCode ? `${seriesCode.toUpperCase()}-XXXX` : 'Serie-XXXX'}
-                <span className="ml-2 text-[11px] text-on-surface-variant/60">(asignado automáticamente)</span>
+
+            <div className="grid grid-cols-2 gap-4">
+              <Input
+                label="Fecha de emisión"
+                type="date"
+                required
+                error={errors.issueDate?.message}
+                {...register('issueDate')}
+              />
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[13px] font-medium text-on-surface-variant">Serie</span>
+                <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
+                  <Input
+                    required
+                    placeholder="F"
+                    error={errors.seriesCode?.message}
+                    {...register('seriesCode')}
+                  />
+                  <div className="h-12 flex items-center px-3 rounded-xl border border-outline-variant/20 bg-surface-container text-[12px] text-on-surface-variant whitespace-nowrap select-none">
+                    {seriesCode ? `${seriesCode.toUpperCase()}-XXXX` : 'F-XXXX'}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
 
-        {/* Line items */}
+        {/* ── Fecha y serie (solo facturas rectificativas) ─────────────────── */}
+        {isRectifying && (
+          <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
+            <div className="flex items-center gap-3 mb-6">
+              <div className="w-1 h-6 bg-primary rounded-full" />
+              <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">
+                Numeración y fecha
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <Input
+                label="Fecha de emisión"
+                type="date"
+                required
+                error={errors.issueDate?.message}
+                {...register('issueDate')}
+              />
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[13px] font-medium text-on-surface-variant">Serie</span>
+                <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
+                  <Input
+                    required
+                    placeholder="R"
+                    error={errors.seriesCode?.message}
+                    {...register('seriesCode')}
+                  />
+                  <div className="h-12 flex items-center px-3 rounded-xl border border-outline-variant/20 bg-surface-container text-[12px] text-on-surface-variant whitespace-nowrap select-none">
+                    {seriesCode ? `${seriesCode.toUpperCase()}-XXXX` : 'R-XXXX'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Líneas ──────────────────────────────────────────────────────── */}
         <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
           <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-3">
               <div className="w-1 h-6 bg-primary rounded-full" />
-              <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">Qué incluye</p>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">
+                  {isRectifying ? 'Conceptos corregidos' : 'Qué incluye'}
+                </p>
+                {isRectifying && (
+                  <p className="text-[11px] text-on-surface-variant/60 mt-0.5">
+                    Modifica las líneas con los importes correctos
+                  </p>
+                )}
+              </div>
             </div>
             <button
               type="button"
@@ -310,7 +712,7 @@ export default function InvoiceCreatePage() {
           </div>
         </div>
 
-        {/* Notes */}
+        {/* ── Notas ───────────────────────────────────────────────────────── */}
         <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
           <div className="flex items-center gap-3 mb-5">
             <div className="w-1 h-6 bg-primary rounded-full" />
@@ -341,7 +743,7 @@ export default function InvoiceCreatePage() {
           <button
             type="submit"
             onClick={handleSubmit(onSubmit)}
-            disabled={createInvoice.isPending}
+            disabled={createInvoice.isPending || (isRectifying && !originalInvoice)}
             className="flex items-center gap-2 bg-primary text-white font-semibold px-6 py-2.5 rounded-full text-sm hover:brightness-110 transition-all disabled:opacity-60"
           >
             {createInvoice.isPending ? 'Guardando...' : 'Guardar borrador'}

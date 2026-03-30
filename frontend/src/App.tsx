@@ -14,6 +14,7 @@ import TenantSettingsPage from './pages/settings/TenantSettingsPage'
 import QuoteListPage from './pages/quotes/QuoteListPage'
 import QuoteCreatePage from './pages/quotes/QuoteCreatePage'
 import QuoteDetailPage from './pages/quotes/QuoteDetailPage'
+import QuoteEditPage from './pages/quotes/QuoteEditPage'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
@@ -43,6 +44,7 @@ export default function App() {
         <Route path="quotes" element={<QuoteListPage />} />
         <Route path="quotes/new" element={<QuoteCreatePage />} />
         <Route path="quotes/:id" element={<QuoteDetailPage />} />
+        <Route path="quotes/:id/edit" element={<QuoteEditPage />} />
         <Route path="counterparties" element={<CounterpartyListPage />} />
         <Route path="verifactu" element={<VeriFactuLedgerPage />} />
         <Route path="settings" element={<TenantSettingsPage />} />

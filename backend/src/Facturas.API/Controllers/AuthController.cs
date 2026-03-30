@@ -6,6 +6,7 @@ using Facturas.Application.Interfaces;
 using Facturas.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Swashbuckle.AspNetCore.Annotations;
 
@@ -37,6 +38,7 @@ public sealed class AuthController : ControllerBase
 
     // ── Login ─────────────────────────────────────────────────────────────────
 
+    [EnableRateLimiting("auth")]
     [HttpPost("login")]
     [SwaggerOperation(Summary = "Authenticate and obtain access + refresh tokens")]
     [ProducesResponseType(typeof(LoginResponseDto), StatusCodes.Status200OK)]
@@ -71,6 +73,7 @@ public sealed class AuthController : ControllerBase
 
     // ── Register ──────────────────────────────────────────────────────────────
 
+    [EnableRateLimiting("auth")]
     [HttpPost("register")]
     [SwaggerOperation(Summary = "Register a new company")]
     [ProducesResponseType(typeof(LoginResponseDto), StatusCodes.Status201Created)]
@@ -107,6 +110,7 @@ public sealed class AuthController : ControllerBase
 
     // ── Refresh ───────────────────────────────────────────────────────────────
 
+    [EnableRateLimiting("auth")]
     [HttpPost("refresh")]
     [SwaggerOperation(Summary = "Exchange a valid refresh token for a new access token")]
     [ProducesResponseType(typeof(RefreshResponseDto), StatusCodes.Status200OK)]

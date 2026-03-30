@@ -12,4 +12,6 @@ public interface ICustomerRepository
         CancellationToken ct = default);
 
     Task AddAsync(Customer customer, CancellationToken ct = default);
+
+    Task<bool> DeactivateAsync(Guid id, Guid issuerId, CancellationToken ct = default);
 }

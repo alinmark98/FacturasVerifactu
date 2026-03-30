@@ -35,6 +35,8 @@ export interface CreateInvoicePayload {
   lines: CreateInvoiceLinePayload[]
   notes?: string
   currencyCode?: string
+  rectifiedInvoiceId?: string
+  rectificationReason?: string
 }
 
 export const invoicesApi = {

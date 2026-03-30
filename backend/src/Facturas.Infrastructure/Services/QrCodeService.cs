@@ -20,8 +20,9 @@ namespace Facturas.Infrastructure.Services;
 /// </summary>
 public sealed class QrCodeService : IQrCodeService
 {
+    // RD 1007/2023 Anexo III §3; Orden HAC/1177/2024 — endpoint oficial de verificación
     private const string VerificationBaseUrl =
-        "https://www2.agenciatributaria.gob.es/wlpl/TIKE-CONT/ws/VERIFACTUv1";
+        "https://www2.agenciatributaria.gob.es/wlpl/TIKE-CONT/ValidarQR";
 
     public byte[] GenerateVerificationQrBytes(
         string         issuerTaxId,
@@ -57,12 +58,13 @@ public sealed class QrCodeService : IQrCodeService
         decimal        totalAmount,
         string         contentHash)
     {
-        var nif     = Uri.EscapeDataString(issuerTaxId.ToUpperInvariant().Trim());
-        var num     = Uri.EscapeDataString(invoiceNumber.Trim());
-        var fecha   = issueDate.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture);
-        var importe = totalAmount.ToString("F2", CultureInfo.InvariantCulture);
-        var huella  = contentHash.ToUpperInvariant();
+        var nif      = Uri.EscapeDataString(issuerTaxId.ToUpperInvariant().Trim());
+        var numserie = Uri.EscapeDataString(invoiceNumber.Trim());
+        var fecha    = issueDate.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture);
+        var importe  = totalAmount.ToString("F2", CultureInfo.InvariantCulture);
+        var huella   = contentHash.ToUpperInvariant();
 
-        return $"{VerificationBaseUrl}?nif={nif}&num={num}&fecha={fecha}&importe={importe}&huella={huella}";
+        // Parámetro "numserie" (no "num") — Orden HAC/1177/2024 Anexo III
+        return $"{VerificationBaseUrl}?nif={nif}&numserie={numserie}&fecha={fecha}&importe={importe}&huella={huella}";
     }
 }

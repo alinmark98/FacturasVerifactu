@@ -91,6 +91,22 @@ public sealed class CustomersController : ControllerBase
         return Ok(MapToDto(customer));
     }
 
+    [HttpDelete("{id:guid}")]
+    [SwaggerOperation(Summary = "Deactivate (soft-delete) a customer")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        var issuerId = User.FindFirst("tenantId")?.Value;
+        if (!Guid.TryParse(issuerId, out var tid)) return Unauthorized();
+
+        var found = await _customers.DeactivateAsync(id, tid, ct);
+        if (!found) return NotFound();
+
+        await _uow.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
     private static CustomerResponseDto MapToDto(Customer c) => new(
         c.Id, c.IssuerId, c.TaxId, c.Name, c.TradeName,
         c.Address, c.PostalCode, c.City,

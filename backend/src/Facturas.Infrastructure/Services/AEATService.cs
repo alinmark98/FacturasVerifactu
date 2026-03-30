@@ -200,6 +200,12 @@ public sealed class AEATService : IAEATService
     {
         var c = JsonSerializer.Deserialize<JsonElement>(record.ContentJson);
 
+        var destinatarios = BuildDestinatariosXml(c);
+        var desglose      = BuildDesgloseXml(c);
+        var encadenamiento = BuildEncadenamientoXml(record, c);
+        var sistemaInf    = BuildSistemaInformaticoXml();
+        var fechaFirma    = FormatFirmaTimestamp(record, c);
+
         return $"""
             <?xml version="1.0" encoding="UTF-8"?>
             <soapenv:Envelope
@@ -224,25 +230,15 @@ public sealed class AEATService : IAEATService
                         <sum:FechaExpedicionFactura>{AeatDate(Field(c, "IssueDate"))}</sum:FechaExpedicionFactura>
                       </sum:IDFactura>
                       <sum:NombreRazonEmisor>{Xml(Field(c, "IssuerName"))}</sum:NombreRazonEmisor>
+                      {destinatarios}
                       <sum:TipoFactura>{Field(c, "InvoiceType")}</sum:TipoFactura>
-                      <sum:CuotaTotal>{Field(c, "TotalTaxAmount")}</sum:CuotaTotal>
-                      <sum:ImporteTotal>{Field(c, "TotalAmount")}</sum:ImporteTotal>
-                      <sum:Encadenamiento>
-                        <sum:PrimerRegistro>{(string.IsNullOrEmpty(record.PreviousHash) ? "S" : "N")}</sum:PrimerRegistro>
-                        {(string.IsNullOrEmpty(record.PreviousHash) ? "" :
-                          $"<sum:RegistroAnterior><sum:Huella>{record.PreviousHash}</sum:Huella></sum:RegistroAnterior>")}
-                      </sum:Encadenamiento>
-                      <sum:SistemaInformatico>
-                        <sum:NombreRazon>FacturasApp SaaS</sum:NombreRazon>
-                        <sum:NIF>SYSTEM</sum:NIF>
-                        <sum:NombreSistemaInformatico>FacturasApp</sum:NombreSistemaInformatico>
-                        <sum:Version>1.0</sum:Version>
-                        <sum:NumeroInstalacion>1</sum:NumeroInstalacion>
-                        <sum:TipoUsoPosibleSoloVerifactu>S</sum:TipoUsoPosibleSoloVerifactu>
-                        <sum:TipoUsoPosibleMultiOT>N</sum:TipoUsoPosibleMultiOT>
-                        <sum:IndicadorMultiplesOT>N</sum:IndicadorMultiplesOT>
-                      </sum:SistemaInformatico>
-                      <sum:FechaHoraHusoHorarioFirma>{DateTimeOffset.UtcNow:dd-MM-yyyy HH:mm:ss+00:00}</sum:FechaHoraHusoHorarioFirma>
+                      <sum:DescripcionOperacion>{Xml(Field(c, "DescripcionOperacion"))}</sum:DescripcionOperacion>
+                      {desglose}
+                      <sum:CuotaTotal>{FormatDecimal(Field(c, "TotalTaxAmount"))}</sum:CuotaTotal>
+                      <sum:ImporteTotal>{FormatDecimal(Field(c, "TotalAmount"))}</sum:ImporteTotal>
+                      {encadenamiento}
+                      {sistemaInf}
+                      <sum:FechaHoraHusoHorarioFirma>{fechaFirma}</sum:FechaHoraHusoHorarioFirma>
                       <sum:TipoHuella>01</sum:TipoHuella>
                       <sum:Huella>{record.ContentHash}</sum:Huella>
                     </sum:RegistroAlta>
@@ -257,6 +253,10 @@ public sealed class AEATService : IAEATService
     {
         var c = JsonSerializer.Deserialize<JsonElement>(record.ContentJson);
 
+        var encadenamiento = BuildEncadenamientoXml(record, c);
+        var sistemaInf     = BuildSistemaInformaticoXml();
+        var fechaFirma     = FormatFirmaTimestamp(record, c);
+
         return $"""
             <?xml version="1.0" encoding="UTF-8"?>
             <soapenv:Envelope
@@ -269,6 +269,7 @@ public sealed class AEATService : IAEATService
                   <sum:Cabecera>
                     <sum:ObligadoEmision>
                       <sum:NIF>{Field(c, "IssuerTaxId")}</sum:NIF>
+                      <sum:NombreRazon>{Xml(Field(c, "IssuerName"))}</sum:NombreRazon>
                     </sum:ObligadoEmision>
                   </sum:Cabecera>
                   <sum:RegistroAnulacion>
@@ -277,12 +278,173 @@ public sealed class AEATService : IAEATService
                       <sum:NumSerieFactura>{Xml(Field(c, "InvoiceNumber"))}</sum:NumSerieFactura>
                       <sum:FechaExpedicionFactura>{AeatDate(Field(c, "IssueDate"))}</sum:FechaExpedicionFactura>
                     </sum:IDFactura>
+                    {encadenamiento}
+                    {sistemaInf}
+                    <sum:FechaHoraHusoHorarioFirma>{fechaFirma}</sum:FechaHoraHusoHorarioFirma>
+                    <sum:TipoHuella>01</sum:TipoHuella>
                     <sum:Huella>{record.ContentHash}</sum:Huella>
                   </sum:RegistroAnulacion>
                 </sfdr:AnulacionRegistroFacturacion>
               </soapenv:Body>
             </soapenv:Envelope>
             """;
+    }
+
+    // ── SOAP block helpers ─────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Genera el bloque Destinatarios si hay NIF de cliente (facturas B2B).
+    /// Las facturas simplificadas F2 (B2C) pueden no tener NIF receptor.
+    /// </summary>
+    private static string BuildDestinatariosXml(JsonElement c)
+    {
+        var customerTaxId = Field(c, "CustomerTaxId");
+        var customerName  = Field(c, "CustomerName");
+
+        if (string.IsNullOrWhiteSpace(customerTaxId))
+            return string.Empty;
+
+        return $"""
+                      <sum:Destinatarios>
+                        <sum:IDDestinatario>
+                          <sum:NIF>{Xml(customerTaxId)}</sum:NIF>
+                          <sum:NombreRazon>{Xml(customerName)}</sum:NombreRazon>
+                        </sum:IDDestinatario>
+                      </sum:Destinatarios>
+            """;
+    }
+
+    /// <summary>
+    /// Genera el bloque Desglose con un DetalleIVA por cada tipo impositivo.
+    /// Si VatGroups no está en ContentJson (registros antiguos), genera un
+    /// bloque único con los totales agregados.
+    /// </summary>
+    private static string BuildDesgloseXml(JsonElement c)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("                      <sum:Desglose>");
+
+        if (c.TryGetProperty("VatGroups", out var groups) &&
+            groups.ValueKind == JsonValueKind.Array &&
+            groups.GetArrayLength() > 0)
+        {
+            foreach (var g in groups.EnumerateArray())
+            {
+                var rate = g.TryGetProperty("TaxRate",    out var r) ? r.GetDecimal() : 0m;
+                var base_ = g.TryGetProperty("BaseAmount", out var b) ? b.GetDecimal() : 0m;
+                var tax   = g.TryGetProperty("TaxAmount",  out var t) ? t.GetDecimal() : 0m;
+
+                sb.AppendLine("                        <sum:DetalleIVA>");
+                sb.AppendLine($"                          <sum:TipoImpositivo>{FormatDecimal(rate.ToString())}</sum:TipoImpositivo>");
+                sb.AppendLine($"                          <sum:BaseImponible>{FormatDecimal(base_.ToString())}</sum:BaseImponible>");
+                sb.AppendLine($"                          <sum:CuotaRepercutida>{FormatDecimal(tax.ToString())}</sum:CuotaRepercutida>");
+                sb.AppendLine("                        </sum:DetalleIVA>");
+            }
+        }
+        else
+        {
+            // Fallback para registros generados antes de la actualización
+            var base_ = decimal.TryParse(Field(c, "TotalTaxableBase"), out var bb) ? bb : 0m;
+            var tax   = decimal.TryParse(Field(c, "TotalTaxAmount"),   out var tt) ? tt : 0m;
+            var total = decimal.TryParse(Field(c, "TotalAmount"),       out var to) ? to : 0m;
+            // Estimar tipo: cuotaTotal / baseImponible * 100
+            var rate  = base_ > 0 ? Math.Round(tax / base_ * 100, 2) : 0m;
+
+            sb.AppendLine("                        <sum:DetalleIVA>");
+            sb.AppendLine($"                          <sum:TipoImpositivo>{FormatDecimal(rate.ToString())}</sum:TipoImpositivo>");
+            sb.AppendLine($"                          <sum:BaseImponible>{FormatDecimal(base_.ToString())}</sum:BaseImponible>");
+            sb.AppendLine($"                          <sum:CuotaRepercutida>{FormatDecimal(tax.ToString())}</sum:CuotaRepercutida>");
+            sb.AppendLine("                        </sum:DetalleIVA>");
+        }
+
+        sb.AppendLine("                      </sum:Desglose>");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Genera el bloque Encadenamiento completo con los tres campos del registro anterior
+    /// requeridos por RD 1007/2023 Anexo I §3.
+    /// </summary>
+    private static string BuildEncadenamientoXml(InvoiceRecord record, JsonElement c)
+    {
+        if (string.IsNullOrEmpty(record.PreviousHash))
+            return "<sum:Encadenamiento><sum:PrimerRegistro>S</sum:PrimerRegistro></sum:Encadenamiento>";
+
+        var prevNif  = Xml(Field(c, "PreviousIssuerTaxId"));
+        var prevNum  = Xml(Field(c, "PreviousInvoiceNumber"));
+        var prevDate = AeatDate(Field(c, "PreviousIssueDate"));
+
+        return $"""
+                      <sum:Encadenamiento>
+                        <sum:PrimerRegistro>N</sum:PrimerRegistro>
+                        <sum:RegistroAnterior>
+                          <sum:IDEmisorFacturaAnterior>{prevNif}</sum:IDEmisorFacturaAnterior>
+                          <sum:NumSerieFacturaAnterior>{prevNum}</sum:NumSerieFacturaAnterior>
+                          <sum:FechaExpedicionFacturaAnteriorDate>{prevDate}</sum:FechaExpedicionFacturaAnteriorDate>
+                          <sum:Huella>{record.PreviousHash}</sum:Huella>
+                        </sum:RegistroAnterior>
+                      </sum:Encadenamiento>
+            """;
+    }
+
+    /// <summary>
+    /// Genera el bloque SistemaInformatico con datos del fabricante del SIF.
+    /// TipoUsoPosibleMultiOT e IndicadorMultiplesOT = "S" porque es un SaaS
+    /// multi-tenant (RD 1007/2023 Art. 8; Orden HAC/1177/2024 Anexo II §1).
+    ///
+    /// IMPORTANTE: configurar AEAT:SoftwareNif con el NIF real del fabricante
+    /// antes de enviar al entorno de producción de la AEAT.
+    /// </summary>
+    private string BuildSistemaInformaticoXml()
+    {
+        var aeat    = _config.GetSection("AEAT");
+        var nif     = Xml(aeat["SoftwareNif"]     ?? "PENDIENTE-NIF-FABRICANTE");
+        var name    = Xml(aeat["SoftwareName"]    ?? "FacturasApp");
+        var version = Xml(aeat["SoftwareVersion"] ?? "1.0");
+
+        return $"""
+                      <sum:SistemaInformatico>
+                        <sum:NombreRazon>FacturasApp SaaS</sum:NombreRazon>
+                        <sum:NIF>{nif}</sum:NIF>
+                        <sum:NombreSistemaInformatico>{name}</sum:NombreSistemaInformatico>
+                        <sum:Version>{version}</sum:Version>
+                        <sum:NumeroInstalacion>1</sum:NumeroInstalacion>
+                        <sum:TipoUsoPosibleSoloVerifactu>S</sum:TipoUsoPosibleSoloVerifactu>
+                        <sum:TipoUsoPosibleMultiOT>S</sum:TipoUsoPosibleMultiOT>
+                        <sum:IndicadorMultiplesOT>S</sum:IndicadorMultiplesOT>
+                      </sum:SistemaInformatico>
+            """;
+    }
+
+    /// <summary>
+    /// Devuelve FechaHoraHusoHorarioFirma en hora España.
+    /// Usa el GenerationTimestamp almacenado en ContentJson (momento exacto
+    /// en que se calculó el hash) para garantizar coherencia con la cadena.
+    /// Fallback a record.CreatedAt para registros antiguos.
+    /// </summary>
+    private static string FormatFirmaTimestamp(InvoiceRecord record, JsonElement c)
+    {
+        DateTimeOffset ts;
+
+        if (c.TryGetProperty("GenerationTimestamp", out var genProp) &&
+            DateTimeOffset.TryParse(genProp.GetString(), out var parsed))
+            ts = parsed;
+        else
+            ts = record.CreatedAt;
+
+        try
+        {
+            var spainZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Madrid");
+            ts = TimeZoneInfo.ConvertTime(ts, spainZone);
+        }
+        catch
+        {
+            ts = ts.ToOffset(TimeSpan.FromHours(1)); // CET fallback
+        }
+
+        var sign   = ts.Offset >= TimeSpan.Zero ? "+" : "-";
+        var offset = $"{sign}{Math.Abs(ts.Offset.Hours):D2}:{Math.Abs(ts.Offset.Minutes):D2}";
+        return ts.ToString("dd-MM-yyyy HH:mm:ss") + offset;
     }
 
     // ── SOAP response parser ───────────────────────────────────────────────────
@@ -346,4 +508,18 @@ public sealed class AEATService : IAEATService
 
     private static string AeatDate(string iso)
         => DateTimeOffset.TryParse(iso, out var d) ? d.ToString("dd-MM-yyyy") : iso;
+
+    /// <summary>
+    /// Formatea un decimal o su representación string a 2 decimales con punto separador,
+    /// tal como requiere la AEAT (p.ej. "210.00", no "210,00").
+    /// </summary>
+    private static string FormatDecimal(string raw)
+    {
+        if (decimal.TryParse(raw,
+                System.Globalization.NumberStyles.Any,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var d))
+            return d.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        return raw;
+    }
 }

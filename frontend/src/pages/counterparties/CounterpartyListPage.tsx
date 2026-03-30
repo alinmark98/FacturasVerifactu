@@ -7,44 +7,65 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Plus, Search, Users, X, Building2 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
-import { counterpartiesApi, type CreateCounterpartyRequest } from '../../api/counterparties'
+import { customersApi, type CreateCustomerRequest } from '../../api/counterparties'
+import { useAuthStore } from '../../store/authStore'
 
 const schema = z.object({
-  legalName: z.string().min(1, 'Obligatorio'),
-  displayName: z.string().min(1, 'Obligatorio'),
-  nif: z.string().min(9).max(9),
-  email: z.string().email('Email no válido').optional().or(z.literal('')),
-  phone: z.string().optional(),
-  address: z.string().optional(),
-  city: z.string().optional(),
-  postalCode: z.string().optional(),
-  province: z.string().optional(),
+  name:        z.string().min(1, 'Obligatorio'),
+  tradeName:   z.string().optional(),
+  taxId:       z.string().min(9, 'NIF/CIF debe tener 9 caracteres').max(9),
+  email:       z.string().email('Email no válido').optional().or(z.literal('')),
+  phone:       z.string().optional(),
+  address:     z.string().optional(),
+  city:        z.string().optional(),
+  postalCode:  z.string().optional(),
+  provinceCode: z.string().optional(),
 })
 
 type FormValues = z.infer<typeof schema>
 
 export default function CounterpartyListPage() {
   const queryClient = useQueryClient()
-  const [search, setSearch] = useState('')
-  const [showForm, setShowForm] = useState(false)
+  const issuerId    = useAuthStore((s) => s.user?.tenantId ?? '')
+  const [search, setSearch]       = useState('')
+  const [showForm, setShowForm]   = useState(false)
+  const [editId, setEditId]       = useState<string | null>(null)
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['counterparties', 'list', search],
-    queryFn: () => counterpartiesApi.list({ search: search || undefined, pageSize: 50 }),
+  const { data: customers = [], isLoading } = useQuery({
+    queryKey: ['customers', 'list', issuerId, search],
+    queryFn:  () => customersApi.list({ issuerId, search: search || undefined }),
+    enabled:  !!issuerId,
     staleTime: 15_000,
   })
 
   const createMutation = useMutation({
-    mutationFn: (payload: CreateCounterpartyRequest) => counterpartiesApi.create(payload),
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['counterparties'] }); setShowForm(false); reset() },
+    mutationFn: (payload: CreateCustomerRequest) => customersApi.create(payload),
+    onSuccess:  () => {
+      queryClient.invalidateQueries({ queryKey: ['customers'] })
+      setShowForm(false)
+      reset()
+    },
   })
 
   const { register, handleSubmit, reset, formState: { errors } } = useForm<FormValues>({
     resolver: zodResolver(schema),
   })
 
-  const onSubmit = (values: FormValues) =>
-    createMutation.mutate({ ...values, country: 'ES', email: values.email || undefined })
+  const onSubmit = (values: FormValues) => {
+    createMutation.mutate({
+      issuerId,
+      taxId:       values.taxId,
+      name:        values.name,
+      tradeName:   values.tradeName || undefined,
+      email:       values.email     || undefined,
+      phone:       values.phone     || undefined,
+      address:     values.address   || undefined,
+      city:        values.city      || undefined,
+      postalCode:  values.postalCode  || undefined,
+      provinceCode: values.provinceCode || undefined,
+      countryCode: 'ESP',
+    })
+  }
 
   return (
     <div>
@@ -53,7 +74,7 @@ export default function CounterpartyListPage() {
         <div>
           <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">Clientes</h1>
           <p className="text-[15px] text-gray-400 mt-1">
-            {data?.totalCount ? `${data.totalCount} clientes` : 'Tu libreta de contactos'}
+            {customers.length ? `${customers.length} clientes` : 'Tu libreta de contactos'}
           </p>
         </div>
         <Button onClick={() => setShowForm(true)}>
@@ -86,7 +107,7 @@ export default function CounterpartyListPage() {
             </div>
           ))}
         </div>
-      ) : !data?.items.length ? (
+      ) : !customers.length ? (
         <div className="card flex flex-col items-center justify-center py-24 text-center">
           <div className="h-16 w-16 rounded-3xl bg-gray-50 flex items-center justify-center mb-5">
             <Users className="h-8 w-8 text-gray-200" />
@@ -106,7 +127,7 @@ export default function CounterpartyListPage() {
         </div>
       ) : (
         <div className="card overflow-hidden">
-          {data.items.map((c, i) => (
+          {customers.map((c, i) => (
             <motion.div
               key={c.id}
               initial={{ opacity: 0 }}
@@ -118,8 +139,10 @@ export default function CounterpartyListPage() {
                 <Building2 className="h-[18px] w-[18px] text-blue-600" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-[13.5px] font-medium text-gray-900 truncate">{c.displayName}</p>
-                <p className="text-[12px] text-gray-400 mt-0.5 font-mono">{c.nif}</p>
+                <p className="text-[13.5px] font-medium text-gray-900 truncate">
+                  {c.tradeName || c.name}
+                </p>
+                <p className="text-[12px] text-gray-400 mt-0.5 font-mono">{c.taxId}</p>
               </div>
               <div className="text-right flex-shrink-0">
                 {c.city && <p className="text-[12px] text-gray-500">{c.city}</p>}
@@ -130,7 +153,7 @@ export default function CounterpartyListPage() {
         </div>
       )}
 
-      {/* Modal */}
+      {/* Create modal */}
       <AnimatePresence>
         {showForm && (
           <>
@@ -165,23 +188,50 @@ export default function CounterpartyListPage() {
                   )}
 
                   <div className="grid grid-cols-2 gap-3">
-                    <Input label="Nombre fiscal" placeholder="Empresa S.L." required error={errors.legalName?.message} {...register('legalName')} />
-                    <Input label="Cómo lo ves tú" placeholder="Empresa" required error={errors.displayName?.message} {...register('displayName')} />
+                    <Input
+                      label="Razón social"
+                      placeholder="Empresa S.L."
+                      required
+                      error={errors.name?.message}
+                      {...register('name')}
+                    />
+                    <Input
+                      label="Nombre comercial"
+                      placeholder="Empresa"
+                      error={errors.tradeName?.message}
+                      {...register('tradeName')}
+                    />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <Input label="NIF / CIF" placeholder="B12345678" required error={errors.nif?.message} {...register('nif')} />
-                    <Input label="Email" type="email" placeholder="info@empresa.es" error={errors.email?.message} {...register('email')} />
+                    <Input
+                      label="NIF / CIF"
+                      placeholder="B12345678"
+                      required
+                      error={errors.taxId?.message}
+                      {...register('taxId')}
+                    />
+                    <Input
+                      label="Email"
+                      type="email"
+                      placeholder="info@empresa.es"
+                      error={errors.email?.message}
+                      {...register('email')}
+                    />
                   </div>
                   <Input label="Dirección" placeholder="Calle Mayor, 1" {...register('address')} />
                   <div className="grid grid-cols-3 gap-3">
                     <Input label="CP" placeholder="28001" {...register('postalCode')} />
                     <Input label="Ciudad" placeholder="Madrid" {...register('city')} />
-                    <Input label="Provincia" placeholder="Madrid" {...register('province')} />
+                    <Input label="Provincia (código)" placeholder="MA" {...register('provinceCode')} />
                   </div>
 
                   <div className="flex justify-end gap-3 pt-2">
-                    <Button type="button" variant="secondary" onClick={() => setShowForm(false)}>Cancelar</Button>
-                    <Button type="submit" loading={createMutation.isPending}>Guardar cliente</Button>
+                    <Button type="button" variant="secondary" onClick={() => setShowForm(false)}>
+                      Cancelar
+                    </Button>
+                    <Button type="submit" loading={createMutation.isPending}>
+                      Guardar cliente
+                    </Button>
                   </div>
                 </form>
               </div>

@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { clearLogoCache } from '../utils/logoCache'
 
-interface AuthUser {
+export interface AuthUser {
   id: string
   email: string
   tenantId: string
@@ -10,36 +11,50 @@ interface AuthUser {
 }
 
 interface AuthState {
+  // Persisted (localStorage) — not sensitive
   user: AuthUser | null
+
+  // In-memory only — never hits localStorage
   accessToken: string | null
+
+  // True once the session restore attempt has completed (success or failure)
+  isInitialized: boolean
+
   isAuthenticated: boolean
-  login: (user: AuthUser, token: string) => void
-  logout: () => void
-  setToken: (token: string) => void
+
+  login:          (user: AuthUser, token: string) => void
+  logout:         () => void
+  setToken:       (token: string) => void
+  setInitialized: () => void
 }
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
-      user: null,
-      accessToken: null,
+    (set, get) => ({
+      user:            null,
+      accessToken:     null,
+      isInitialized:   false,
       isAuthenticated: false,
 
       login: (user, accessToken) =>
         set({ user, accessToken, isAuthenticated: true }),
 
-      logout: () =>
-        set({ user: null, accessToken: null, isAuthenticated: false }),
+      logout: () => {
+        const issuerId = get().user?.tenantId
+        if (issuerId) clearLogoCache(issuerId)
+        set({ user: null, accessToken: null, isAuthenticated: false })
+      },
 
-      setToken: (accessToken) => set({ accessToken }),
+      setToken: (accessToken) =>
+        set({ accessToken, isAuthenticated: true }),
+
+      setInitialized: () =>
+        set({ isInitialized: true }),
     }),
     {
       name: 'facturas-auth',
-      partialize: (s) => ({
-        user: s.user,
-        accessToken: s.accessToken,
-        isAuthenticated: s.isAuthenticated,
-      }),
+      // Only persist user info (display name, tenant) — never the access token
+      partialize: (s) => ({ user: s.user }),
     }
   )
 )

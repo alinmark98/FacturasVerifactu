@@ -1,17 +1,22 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { invoicesApi, type ListInvoicesParams } from '../api/invoices'
+import { invoicesApi, type ListInvoicesParams, type CreateInvoicePayload } from '../api/invoices'
+import { useAuthStore } from '../store/authStore'
 
 const QUERY_KEYS = {
-  all: ['invoices'] as const,
-  list: (params: ListInvoicesParams) => ['invoices', 'list', params] as const,
-  detail: (id: string) => ['invoices', 'detail', id] as const,
-  ledger: (params: any) => ['invoices', 'ledger', params] as const,
+  all:    ['invoices'] as const,
+  list:   (params: ListInvoicesParams) => ['invoices', 'list', params] as const,
+  detail: (id: string)  => ['invoices', 'detail', id] as const,
+  ledger: (issuerId: string) => ['invoices', 'ledger', issuerId] as const,
 }
 
-export function useInvoices(params: ListInvoicesParams = {}) {
+export function useInvoices(extra: Omit<ListInvoicesParams, 'issuerId'> = {}) {
+  const issuerId = useAuthStore((s) => s.user?.tenantId ?? '')
+  const params: ListInvoicesParams = { issuerId, ...extra }
+
   return useQuery({
     queryKey: QUERY_KEYS.list(params),
-    queryFn: () => invoicesApi.list(params),
+    queryFn:  () => invoicesApi.list(params),
+    enabled:  !!issuerId,
     staleTime: 20_000,
   })
 }
@@ -19,15 +24,15 @@ export function useInvoices(params: ListInvoicesParams = {}) {
 export function useInvoice(id: string) {
   return useQuery({
     queryKey: QUERY_KEYS.detail(id),
-    queryFn: () => invoicesApi.getById(id),
-    enabled: !!id,
+    queryFn:  () => invoicesApi.getById(id),
+    enabled:  !!id,
   })
 }
 
 export function useCreateInvoice() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: invoicesApi.create,
+    mutationFn: (payload: CreateInvoicePayload) => invoicesApi.create(payload),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.all }),
   })
 }
@@ -66,9 +71,11 @@ export function useCancelInvoice() {
   })
 }
 
-export function useVeriFactuLedger(params: any = {}) {
+export function useVeriFactuLedger() {
+  const issuerId = useAuthStore((s) => s.user?.tenantId ?? '')
   return useQuery({
-    queryKey: QUERY_KEYS.ledger(params),
-    queryFn: () => invoicesApi.getLedger(params),
+    queryKey: QUERY_KEYS.ledger(issuerId),
+    queryFn:  () => invoicesApi.getLedger({ issuerId }),
+    enabled:  !!issuerId,
   })
 }

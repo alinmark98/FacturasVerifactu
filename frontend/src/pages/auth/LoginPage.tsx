@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -33,12 +33,15 @@ export default function LoginPage() {
     }
   }
 
-  const loginDemo = () => {
-    login(
-      { id: 'demo', email: 'demo@empresa.es', tenantId: 'demo', tenantName: 'Empresa Demo S.L.', roles: ['Admin'] },
-      'demo-token'
-    )
-    navigate('/dashboard', { replace: true })
+  const loginDemo = async () => {
+    setApiError(null)
+    try {
+      const res = await authApi.login({ email: 'demo@empresa.es', password: 'demo123' })
+      login(res.user, res.accessToken)
+      navigate('/dashboard', { replace: true })
+    } catch {
+      setApiError('No se pudo conectar con el servidor. Inténtalo de nuevo.')
+    }
   }
 
   return (
@@ -128,6 +131,14 @@ export default function LoginPage() {
             </span>
           </button>
         </section>
+
+        {/* Register link */}
+        <p className="text-[13px] text-on-surface-variant">
+          ¿No tienes cuenta?{' '}
+          <Link to="/register" className="font-semibold text-primary hover:underline">
+            Regístrate gratis
+          </Link>
+        </p>
 
         {/* Footer */}
         <footer className="text-center space-y-2">

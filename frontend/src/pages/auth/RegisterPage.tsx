@@ -1,0 +1,287 @@
+import { useState } from 'react'
+import { useNavigate, Link } from 'react-router-dom'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
+import { Icon } from '../../components/ui/Icon'
+import { useAuthStore } from '../../store/authStore'
+import { authApi } from '../../api/auth'
+
+const schema = z.object({
+  email:        z.string().email('Email no válido'),
+  password:     z.string().min(8, 'Mínimo 8 caracteres'),
+  confirmPassword: z.string(),
+  taxId:        z.string().length(9, 'El NIF/CIF debe tener 9 caracteres'),
+  name:         z.string().min(1, 'Obligatorio'),
+  tradeName:    z.string().optional(),
+  phone:        z.string().optional(),
+  address:      z.string().optional(),
+  postalCode:   z.string().optional(),
+  city:         z.string().optional(),
+  provinceCode: z.string().optional(),
+}).refine((d) => d.password === d.confirmPassword, {
+  message: 'Las contraseñas no coinciden',
+  path: ['confirmPassword'],
+})
+
+type FormValues = z.infer<typeof schema>
+
+export default function RegisterPage() {
+  const navigate = useNavigate()
+  const login    = useAuthStore((s) => s.login)
+  const [apiError, setApiError] = useState<string | null>(null)
+  const [step, setStep] = useState<1 | 2>(1)
+
+  const {
+    register,
+    handleSubmit,
+    trigger,
+    formState: { errors, isSubmitting },
+  } = useForm<FormValues>({ resolver: zodResolver(schema) })
+
+  const goToStep2 = async () => {
+    const ok = await trigger(['email', 'password', 'confirmPassword'])
+    if (ok) setStep(2)
+  }
+
+  const onSubmit = async (values: FormValues) => {
+    setApiError(null)
+    try {
+      const res = await authApi.register({
+        email:        values.email,
+        password:     values.password,
+        taxId:        values.taxId,
+        name:         values.name,
+        tradeName:    values.tradeName || undefined,
+        phone:        values.phone     || undefined,
+        address:      values.address   || undefined,
+        postalCode:   values.postalCode || undefined,
+        city:         values.city      || undefined,
+        provinceCode: values.provinceCode || undefined,
+      })
+      login(res.user, res.accessToken)
+      navigate('/dashboard', { replace: true })
+    } catch (err: any) {
+      const msg = err?.response?.data?.error
+      setApiError(msg ?? 'Error al crear la cuenta. Inténtalo de nuevo.')
+    }
+  }
+
+  return (
+    <div
+      className="min-h-screen flex flex-col items-center justify-center p-6 antialiased text-on-surface relative overflow-hidden"
+      style={{ backgroundColor: '#F5F5F7' }}
+    >
+      {/* Decorative background */}
+      <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none">
+        <div className="absolute -top-[10%] -right-[10%] w-[40%] h-[40%] rounded-full bg-[#004ac6]/5 blur-[120px]" />
+        <div className="absolute -bottom-[10%] -left-[10%] w-[40%] h-[40%] rounded-full bg-secondary-container/10 blur-[120px]" />
+      </div>
+
+      <main className="w-full max-w-[460px] flex flex-col items-center space-y-8">
+        {/* Branding */}
+        <div className="flex flex-col items-center text-center space-y-4">
+          <div className="w-[52px] h-[52px] bg-primary rounded-xl flex items-center justify-center shadow-[0_10px_25px_-5px_rgba(0,74,198,0.3)]">
+            <Icon name="bolt" size={30} className="text-white" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-[26px] font-semibold tracking-tight text-on-surface">Crear cuenta</h1>
+            <p className="text-on-surface-variant text-sm font-medium">Empieza a facturar en minutos</p>
+          </div>
+        </div>
+
+        {/* Step indicator */}
+        <div className="flex items-center gap-3">
+          {[1, 2].map((s) => (
+            <div key={s} className="flex items-center gap-3">
+              <div className={`flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold transition-colors ${
+                step === s ? 'bg-primary text-white' : step > s ? 'bg-primary/20 text-primary' : 'bg-outline-variant/20 text-on-surface-variant'
+              }`}>
+                {step > s ? <Icon name="check" size={14} /> : s}
+              </div>
+              <span className={`text-xs font-medium ${step === s ? 'text-on-surface' : 'text-on-surface-variant'}`}>
+                {s === 1 ? 'Acceso' : 'Empresa'}
+              </span>
+              {s < 2 && <div className="w-8 h-px bg-outline-variant/30" />}
+            </div>
+          ))}
+        </div>
+
+        {/* Card */}
+        <section className="w-full bg-surface-container-lowest rounded-2xl p-8 border border-outline-variant/10 shadow-[0_8px_32px_rgba(0,74,198,0.04)]">
+          <form onSubmit={handleSubmit(onSubmit)}>
+
+            {/* ── Step 1: Credentials ────────────────────────────────────── */}
+            {step === 1 && (
+              <div className="space-y-5">
+                <div className="space-y-2">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Email</label>
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    placeholder="nombre@empresa.es"
+                    className="w-full px-4 py-3 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                    {...register('email')}
+                  />
+                  {errors.email && <p className="text-[12px] text-error px-1">{errors.email.message}</p>}
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Contraseña</label>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="Mínimo 8 caracteres"
+                    className="w-full px-4 py-3 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                    {...register('password')}
+                  />
+                  {errors.password && <p className="text-[12px] text-error px-1">{errors.password.message}</p>}
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Repetir contraseña</label>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    className="w-full px-4 py-3 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                    {...register('confirmPassword')}
+                  />
+                  {errors.confirmPassword && <p className="text-[12px] text-error px-1">{errors.confirmPassword.message}</p>}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={goToStep2}
+                  className="w-full bg-primary hover:brightness-110 text-white font-semibold py-3.5 rounded-full transition-all duration-200 active:scale-[0.98] shadow-sm mt-2 text-sm"
+                >
+                  Continuar
+                </button>
+              </div>
+            )}
+
+            {/* ── Step 2: Company data ───────────────────────────────────── */}
+            {step === 2 && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">
+                      NIF / CIF <span className="text-error">*</span>
+                    </label>
+                    <input
+                      placeholder="B12345678"
+                      className="w-full px-3.5 py-2.5 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                      {...register('taxId')}
+                    />
+                    {errors.taxId && <p className="text-[12px] text-error px-1">{errors.taxId.message}</p>}
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Teléfono</label>
+                    <input
+                      type="tel"
+                      placeholder="+34 900 000 000"
+                      className="w-full px-3.5 py-2.5 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                      {...register('phone')}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">
+                    Razón social <span className="text-error">*</span>
+                  </label>
+                  <input
+                    placeholder="Mi Empresa S.L."
+                    className="w-full px-3.5 py-2.5 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                    {...register('name')}
+                  />
+                  {errors.name && <p className="text-[12px] text-error px-1">{errors.name.message}</p>}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Nombre comercial</label>
+                  <input
+                    placeholder="Mi Empresa (opcional)"
+                    className="w-full px-3.5 py-2.5 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                    {...register('tradeName')}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Dirección fiscal</label>
+                  <input
+                    placeholder="Calle Mayor, 1"
+                    className="w-full px-3.5 py-2.5 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                    {...register('address')}
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">CP</label>
+                    <input
+                      placeholder="28001"
+                      className="w-full px-3.5 py-2.5 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                      {...register('postalCode')}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Ciudad</label>
+                    <input
+                      placeholder="Madrid"
+                      className="w-full px-3.5 py-2.5 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                      {...register('city')}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Provincia</label>
+                    <input
+                      placeholder="MA"
+                      className="w-full px-3.5 py-2.5 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                      {...register('provinceCode')}
+                    />
+                  </div>
+                </div>
+
+                {apiError && (
+                  <p className="text-[13px] text-error bg-error-container rounded-xl px-3.5 py-2.5">{apiError}</p>
+                )}
+
+                <div className="flex gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    className="flex-1 border border-outline-variant/30 text-on-surface-variant font-semibold py-3.5 rounded-full transition-all duration-200 text-sm hover:bg-surface-container"
+                  >
+                    Atrás
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="flex-2 flex-1 bg-primary hover:brightness-110 text-white font-semibold py-3.5 rounded-full transition-all duration-200 active:scale-[0.98] shadow-sm text-sm disabled:opacity-60"
+                  >
+                    {isSubmitting ? 'Creando cuenta...' : 'Crear cuenta'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </form>
+        </section>
+
+        {/* Link to login */}
+        <p className="text-[13px] text-on-surface-variant">
+          ¿Ya tienes cuenta?{' '}
+          <Link to="/login" className="font-semibold text-primary hover:underline">
+            Inicia sesión
+          </Link>
+        </p>
+
+        <footer className="text-center">
+          <p className="text-[11px] font-medium text-on-surface-variant/70 tracking-tight">
+            Conforme al Real Decreto 1007/2023 · VeriFactu
+          </p>
+        </footer>
+      </main>
+    </div>
+  )
+}

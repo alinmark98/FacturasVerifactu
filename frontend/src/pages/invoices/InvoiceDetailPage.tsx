@@ -1,190 +1,241 @@
 import { useParams, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Send, ShieldCheck, XCircle, Download, ChevronLeft, Hash } from 'lucide-react'
-import { Button } from '../../components/ui/Button'
-import { Badge } from '../../components/ui/Badge'
+import { Send, ShieldCheck, XCircle, Download } from 'lucide-react'
+import { Icon } from '../../components/ui/Icon'
 import { useInvoice, useIssueInvoice, useSubmitInvoice, useCancelInvoice } from '../../hooks/useInvoices'
+import { invoicesApi } from '../../api/invoices'
 import { formatEuro, formatDate } from '../../utils/formatters'
 import type { InvoiceStatus } from '../../types/invoice.types'
 
-const statusConfig: Record<InvoiceStatus, { label: string; variant: 'neutral' | 'warning' | 'info' | 'success' | 'danger' }> = {
-  Draft: { label: 'Borrador', variant: 'neutral' },
-  Issued: { label: 'Emitida', variant: 'warning' },
-  Submitted: { label: 'Enviada a AEAT', variant: 'info' },
-  Accepted: { label: 'Aceptada por AEAT', variant: 'success' },
-  Rejected: { label: 'Rechazada', variant: 'danger' },
-  Cancelled: { label: 'Anulada', variant: 'danger' },
+const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: string }> = {
+  Draft:     { label: 'Borrador',          bg: 'bg-surface-container-high',          text: 'text-on-surface-variant' },
+  Issued:    { label: 'Emitida',           bg: 'bg-tertiary-fixed',                  text: 'text-on-tertiary-fixed-variant' },
+  Submitted: { label: 'Enviada a AEAT',    bg: 'bg-primary-fixed',                   text: 'text-on-primary-fixed-variant' },
+  Accepted:  { label: 'Aceptada por AEAT', bg: 'bg-primary-fixed',                   text: 'text-on-primary-fixed-variant' },
+  Rejected:  { label: 'Rechazada',         bg: 'bg-error-container',                 text: 'text-on-error-container' },
+  Cancelled: { label: 'Anulada',           bg: 'bg-error-container',                 text: 'text-on-error-container' },
 }
 
 export default function InvoiceDetailPage() {
-  const { id } = useParams<{ id: string }>()
+  const { id }   = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { data: invoice, isLoading } = useInvoice(id!)
-  const issue = useIssueInvoice()
+  const issue  = useIssueInvoice()
   const submit = useSubmitInvoice()
   const cancel = useCancelInvoice()
 
+  const downloadXml = async () => {
+    try {
+      const xml  = await invoicesApi.getXml(id!)
+      const blob = new Blob([xml], { type: 'application/xml' })
+      const url  = URL.createObjectURL(blob)
+      const a    = document.createElement('a')
+      a.href     = url
+      a.download = `factura-${invoice?.invoiceNumber ?? id}.xml`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch { /* ignore */ }
+  }
+
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="h-5 w-5 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
+      <div className="max-w-2xl mx-auto animate-pulse space-y-4">
+        <div className="h-8 bg-surface-container rounded-xl w-48" />
+        <div className="h-64 bg-surface-container-lowest rounded-2xl" />
       </div>
     )
   }
-  if (!invoice) return null
 
-  const status = statusConfig[invoice.status]
+  if (!invoice) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[50vh]">
+        <Icon name="receipt_long" size={48} className="text-outline-variant mb-4" />
+        <p className="text-on-surface-variant">Factura no encontrada.</p>
+        <button onClick={() => navigate('/invoices')} className="mt-4 text-primary text-sm font-medium">
+          Volver a Facturas
+        </button>
+      </div>
+    )
+  }
+
+  const cfg     = statusConfig[invoice.status]
+  const fullNum = `${invoice.seriesCode}-${invoice.invoiceNumber}`
 
   return (
-    <div className="max-w-2xl mx-auto">
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="max-w-2xl mx-auto pb-12"
+    >
       {/* Back + actions */}
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex items-center justify-between mb-6">
         <button
           onClick={() => navigate('/invoices')}
-          className="flex items-center gap-1.5 text-[13.5px] font-medium text-gray-500 hover:text-gray-900 transition-colors"
+          className="h-9 w-9 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all"
         >
-          <ChevronLeft className="h-4 w-4" />
-          Facturas
+          <Icon name="arrow_back" size={20} />
         </button>
 
         <div className="flex items-center gap-2">
+          {/* XML download */}
+          {['Issued', 'Submitted', 'Accepted'].includes(invoice.status) && (
+            <button
+              onClick={downloadXml}
+              className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-surface-container text-on-surface text-[13px] font-medium hover:bg-surface-container-high transition-colors"
+            >
+              <Download className="h-4 w-4" />
+              XML
+            </button>
+          )}
+
+          {/* Draft actions */}
           {invoice.status === 'Draft' && (
             <>
-              <Button variant="secondary" size="sm" onClick={() => cancel.mutate({ id: invoice.id, reason: 'Descartado' })}>
-                <XCircle className="h-3.5 w-3.5" />
-                Descartar
-              </Button>
-              <Button size="sm" loading={issue.isPending} onClick={() => issue.mutate(invoice.id)}>
-                <Send className="h-3.5 w-3.5" />
-                Emitir
-              </Button>
+              <button
+                onClick={() => cancel.mutate({ id: invoice.id, reason: 'Descartado por el usuario' })}
+                disabled={cancel.isPending}
+                className="h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
+              >
+                <span className="flex items-center gap-1.5">
+                  <XCircle className="h-4 w-4" />
+                  Descartar
+                </span>
+              </button>
+              <button
+                onClick={() => issue.mutate(invoice.id)}
+                disabled={issue.isPending}
+                className="h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Send className="h-4 w-4" />
+                  Emitir
+                </span>
+              </button>
             </>
           )}
+
+          {/* Issued actions */}
           {invoice.status === 'Issued' && (
-            <Button variant="success" size="sm" loading={submit.isPending} onClick={() => submit.mutate(invoice.id)}>
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Enviar a AEAT
-            </Button>
-          )}
-          {['Issued', 'Submitted', 'Accepted'].includes(invoice.status) && (
-            <Button variant="secondary" size="sm">
-              <Download className="h-3.5 w-3.5" />
-              PDF
-            </Button>
+            <>
+              <button
+                onClick={() => cancel.mutate({ id: invoice.id, reason: 'Anulada por el emisor' })}
+                disabled={cancel.isPending}
+                className="h-9 w-9 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-error-container hover:text-error transition-colors"
+                title="Anular factura"
+              >
+                <Icon name="block" size={18} />
+              </button>
+              <button
+                onClick={() => submit.mutate(invoice.id)}
+                disabled={submit.isPending}
+                className="h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+              >
+                <span className="flex items-center gap-1.5">
+                  <ShieldCheck className="h-4 w-4" />
+                  Enviar a AEAT
+                </span>
+              </button>
+            </>
           )}
         </div>
       </div>
 
-      {/* Invoice document */}
-      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="card overflow-hidden">
-        {/* Document header */}
-        <div className="px-8 py-7 border-b border-gray-50">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-[12px] font-semibold text-gray-400 uppercase tracking-widest mb-1">Factura</p>
-              <h1 className="text-[26px] font-bold tracking-tight text-gray-900">{invoice.fullNumber}</h1>
-            </div>
-            <Badge variant={status.variant} dot>{status.label}</Badge>
+      {/* Error messages */}
+      {issue.error && (
+        <div className="mb-4 px-4 py-3 rounded-xl bg-error-container text-error text-[13px]">
+          Error al emitir la factura. Comprueba que el servidor esté activo.
+        </div>
+      )}
+      {submit.error && (
+        <div className="mb-4 px-4 py-3 rounded-xl bg-error-container text-error text-[13px]">
+          Error al enviar a AEAT. Inténtalo de nuevo.
+        </div>
+      )}
+
+      {/* Document card */}
+      <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/10 shadow-[0_4px_24px_rgba(0,0,0,0.04)] overflow-hidden">
+
+        {/* Header */}
+        <div className="flex items-center justify-between px-8 pt-8 pb-6 border-b border-outline-variant/10">
+          <div>
+            <h2 className="text-[13px] font-bold text-on-surface-variant uppercase tracking-widest mb-1">Factura</h2>
+            <p className="text-[28px] font-semibold tracking-[-0.03em] text-on-surface font-mono">{fullNum}</p>
           </div>
+          <span className={`inline-flex items-center px-3 py-1.5 rounded-full text-[12px] font-semibold ${cfg.bg} ${cfg.text}`}>
+            {cfg.label}
+          </span>
         </div>
 
-        {/* From / To */}
-        <div className="grid grid-cols-2 px-8 py-6 gap-6 border-b border-gray-50">
+        {/* Meta */}
+        <div className="grid grid-cols-2 gap-6 px-8 py-6 border-b border-outline-variant/10">
           <div>
-            <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-widest mb-2">Cliente</p>
-            <p className="text-[14px] font-semibold text-gray-900">{invoice.counterpartyName}</p>
-            <p className="text-[13px] text-gray-500 mt-1 font-mono">{invoice.counterpartyNif}</p>
-            {invoice.counterpartyAddress && (
-              <p className="text-[13px] text-gray-400 mt-0.5">{invoice.counterpartyAddress}</p>
+            <p className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider mb-1">Para</p>
+            <p className="text-[14px] font-semibold text-on-surface">{invoice.customerName}</p>
+            <p className="text-[12px] text-on-surface-variant font-mono">{invoice.customerTaxId}</p>
+          </div>
+          <div className="space-y-1.5 text-right">
+            <div>
+              <span className="text-[11px] text-on-surface-variant">Fecha de emisión </span>
+              <span className="text-[13px] font-medium text-on-surface">{formatDate(invoice.issueDate)}</span>
+            </div>
+            {invoice.operationDate && (
+              <div>
+                <span className="text-[11px] text-on-surface-variant">Fecha de operación </span>
+                <span className="text-[13px] font-medium text-on-surface">{formatDate(invoice.operationDate)}</span>
+              </div>
             )}
           </div>
-          <div>
-            <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-widest mb-2">Fechas</p>
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-[13px]">
-                <span className="text-gray-400">Expedición</span>
-                <span className="font-medium text-gray-700">{formatDate(invoice.issueDate)}</span>
-              </div>
-              {invoice.dueDate && (
-                <div className="flex justify-between text-[13px]">
-                  <span className="text-gray-400">Vencimiento</span>
-                  <span className="font-medium text-gray-700">{formatDate(invoice.dueDate)}</span>
-                </div>
-              )}
-            </div>
-          </div>
         </div>
 
-        {/* Line items */}
-        <div className="px-8 py-6 border-b border-gray-50">
-          <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-4 mb-3">
+        {/* Lines */}
+        <div className="px-8 py-6">
+          <div className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr] gap-3 mb-3">
             {['Concepto', 'Cant.', 'Precio', 'IVA', 'Total'].map((h) => (
-              <span key={h} className="text-[11px] font-semibold text-gray-400 uppercase tracking-widest text-right first:text-left">
-                {h}
-              </span>
+              <span key={h} className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider">{h}</span>
             ))}
           </div>
-          {invoice.lines.map((line, i) => (
-            <div key={i} className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-4 py-3 border-t border-gray-50">
-              <span className="text-[13.5px] text-gray-800">{line.description}</span>
-              <span className="text-[13.5px] text-gray-500 text-right tabular-nums">{line.quantity}</span>
-              <span className="text-[13.5px] text-gray-500 text-right tabular-nums">{formatEuro(line.unitPrice)}</span>
-              <span className="text-[13.5px] text-gray-500 text-right">{line.vatRate}%</span>
-              <span className="text-[13.5px] font-medium text-gray-800 text-right tabular-nums">{formatEuro(line.totalAmount)}</span>
+          {invoice.lines.map((line) => (
+            <div
+              key={line.id}
+              className="grid grid-cols-[2fr_1fr_1fr_1fr_1fr] gap-3 items-center py-3 border-t border-outline-variant/5"
+            >
+              <p className="text-[13.5px] text-on-surface font-medium">{line.description}</p>
+              <span className="text-[13px] text-on-surface-variant">{line.quantity}</span>
+              <span className="text-[13px] text-on-surface-variant tabular-nums">{formatEuro(line.unitPriceWithoutTax)}</span>
+              <span className="text-[13px] text-on-surface-variant">{line.taxRate}%</span>
+              <span className="text-[13.5px] font-medium text-on-surface tabular-nums">{formatEuro(line.totalAmount)}</span>
             </div>
           ))}
         </div>
 
         {/* Totals */}
-        <div className="px-8 py-6">
-          <div className="max-w-[220px] ml-auto space-y-2">
-            <div className="flex justify-between text-[13.5px]">
-              <span className="text-gray-400">Base imponible</span>
-              <span className="font-medium text-gray-700 tabular-nums">{formatEuro(invoice.totalNetAmount)}</span>
+        <div className="px-8 pb-8 pt-2">
+          <div className="ml-auto max-w-[260px] space-y-2 text-[13.5px]">
+            <div className="flex justify-between text-on-surface-variant">
+              <span>Base imponible</span>
+              <span className="font-medium text-on-surface tabular-nums">{formatEuro(invoice.totalTaxableBase)}</span>
             </div>
-            <div className="flex justify-between text-[13.5px]">
-              <span className="text-gray-400">IVA</span>
-              <span className="font-medium text-gray-700 tabular-nums">{formatEuro(invoice.totalVatAmount)}</span>
+            <div className="flex justify-between text-on-surface-variant">
+              <span>IVA</span>
+              <span className="font-medium text-on-surface tabular-nums">{formatEuro(invoice.totalTaxAmount)}</span>
             </div>
-            <div className="flex justify-between text-[15px] font-bold text-gray-900 pt-2 border-t border-gray-100">
+            <div className="flex justify-between text-[17px] font-semibold text-on-surface pt-3 border-t border-outline-variant/10">
               <span>Total</span>
               <span className="tabular-nums">{formatEuro(invoice.totalAmount)}</span>
             </div>
           </div>
         </div>
-      </motion.div>
 
-      {/* VeriFactu */}
-      {invoice.veriFactu && (
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="card p-5 mt-4"
-        >
-          <div className="flex items-center gap-2.5 mb-4">
-            <div className="h-7 w-7 rounded-lg bg-blue-50 flex items-center justify-center">
-              <Hash className="h-3.5 w-3.5 text-blue-600" />
-            </div>
-            <span className="text-[13px] font-semibold text-gray-900">Registro VeriFactu</span>
-            {invoice.veriFactu.aeatCode && <Badge variant="success" dot>AEAT aceptada</Badge>}
-          </div>
-          <div className="space-y-2">
-            <div>
-              <p className="text-[11px] text-gray-400 mb-1">Hash SHA-256</p>
-              <p className="text-[12px] font-mono text-gray-600 bg-gray-50 rounded-xl px-3 py-2.5 break-all leading-relaxed">
-                {invoice.veriFactu.hash}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-gray-400 mb-1">Hash anterior</p>
-              <p className="text-[12px] font-mono text-gray-600 bg-gray-50 rounded-xl px-3 py-2.5 break-all leading-relaxed">
-                {invoice.veriFactu.previousHash}
-              </p>
+        {/* Notes */}
+        {invoice.notes && (
+          <div className="px-8 pb-8 pt-0">
+            <div className="rounded-xl bg-surface-container px-5 py-4">
+              <p className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider mb-1.5">Notas</p>
+              <p className="text-[13.5px] text-on-surface whitespace-pre-line leading-relaxed">{invoice.notes}</p>
             </div>
           </div>
-        </motion.div>
-      )}
-    </div>
+        )}
+      </div>
+    </motion.div>
   )
 }

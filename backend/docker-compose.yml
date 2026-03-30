@@ -1,0 +1,65 @@
+version: "3.9"
+
+# ── Local development stack ───────────────────────────────────────────────────
+# Usage:
+#   docker compose up -d          # start PostgreSQL
+#   docker compose down -v        # stop and remove volumes
+#
+# The API connects with the connection string in appsettings.Development.json.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: facturas_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: facturas_dev
+      # Performance tuning for local dev
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-scripts:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d facturas_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    command: >
+      postgres
+        -c max_connections=200
+        -c shared_buffers=256MB
+        -c effective_cache_size=1GB
+        -c maintenance_work_mem=128MB
+        -c checkpoint_completion_target=0.9
+        -c wal_buffers=16MB
+        -c default_statistics_target=100
+        -c random_page_cost=1.1
+        -c effective_io_concurrency=200
+        -c work_mem=8MB
+        -c log_statement=ddl
+        -c log_duration=off
+
+  # pgAdmin for local DB inspection (optional)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: facturas_pgadmin
+    restart: unless-stopped
+    profiles: ["tools"]    # only starts with: docker compose --profile tools up
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@facturas.local
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+    ports:
+      - "5050:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+    driver: local

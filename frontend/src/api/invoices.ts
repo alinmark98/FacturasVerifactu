@@ -1,17 +1,44 @@
 import { apiClient } from './client'
-import type { InvoiceDetail, InvoiceSummary, PaginatedList } from '../types/invoice.types'
+import type {
+  InvoiceDetail,
+  InvoiceSummary,
+  PaginatedInvoicesResponse,
+  LedgerEntry,
+} from '../types/invoice.types'
 
 export interface ListInvoicesParams {
+  issuerId: string
   page?: number
   pageSize?: number
   status?: string
   search?: string
-  from?: string
-  to?: string
+  dateFrom?: string   // ISO date string  e.g. "2025-01-01"
+  dateTo?: string     // ISO date string  e.g. "2025-12-31"
+}
+
+export interface CreateInvoiceLinePayload {
+  description: string
+  quantity: number
+  unitPriceWithoutTax: number
+  taxType: string       // 'IVA' | 'IGIC' | 'IPSI'
+  taxRate: number
+  discountRate?: number
+}
+
+export interface CreateInvoicePayload {
+  issuerId: string
+  customerId: string
+  seriesCode: string
+  // invoiceNumber intentionally absent: the backend assigns it atomically
+  invoiceType: string   // 'F1' | 'F2' | ...
+  issueDate: string
+  lines: CreateInvoiceLinePayload[]
+  notes?: string
+  currencyCode?: string
 }
 
 export const invoicesApi = {
-  list: async (params: ListInvoicesParams = {}): Promise<PaginatedList<InvoiceSummary> & { stats?: any }> => {
+  list: async (params: ListInvoicesParams): Promise<PaginatedInvoicesResponse> => {
     const { data } = await apiClient.get('/invoices', { params })
     return data
   },
@@ -21,12 +48,12 @@ export const invoicesApi = {
     return data
   },
 
-  create: async (payload: any): Promise<string> => {
+  create: async (payload: CreateInvoicePayload): Promise<InvoiceDetail> => {
     const { data } = await apiClient.post('/invoices', payload)
-    return data.id
+    return data
   },
 
-  issue: async (id: string): Promise<{ hash: string; issuedAt: string }> => {
+  issue: async (id: string): Promise<{ invoiceId: string; contentHash: string; issuedAt: string }> => {
     const { data } = await apiClient.post(`/invoices/${id}/issue`)
     return data
   },
@@ -36,7 +63,7 @@ export const invoicesApi = {
     return data
   },
 
-  cancel: async (id: string, reason: string) => {
+  cancel: async (id: string, reason: string): Promise<void> => {
     await apiClient.post(`/invoices/${id}/cancel`, { reason })
   },
 
@@ -48,7 +75,7 @@ export const invoicesApi = {
     return data
   },
 
-  getLedger: async (params: { page?: number; pageSize?: number; from?: string; to?: string } = {}) => {
+  getLedger: async (params: { issuerId: string; page?: number; pageSize?: number }): Promise<LedgerEntry[]> => {
     const { data } = await apiClient.get('/invoices/ledger', { params })
     return data
   },

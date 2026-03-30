@@ -1,8 +1,10 @@
 using System.Text;
+using System.Threading.RateLimiting;
 using Facturas.API.Middleware;
 using Facturas.Infrastructure.Extensions;
 using Facturas.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
@@ -153,6 +155,30 @@ try
             c.IncludeXmlComments(xmlPath);
     });
 
+    // ── Rate limiting — OWASP A07 / protección fuerza bruta ──────────────────
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+        // Endpoints de autenticación: max 5 intentos / 15 minutos por IP
+        options.AddFixedWindowLimiter("auth", limiterOptions =>
+        {
+            limiterOptions.PermitLimit              = 5;
+            limiterOptions.Window                   = TimeSpan.FromMinutes(15);
+            limiterOptions.QueueProcessingOrder     = QueueProcessingOrder.OldestFirst;
+            limiterOptions.QueueLimit               = 0;
+        });
+
+        // API general: max 200 peticiones / minuto por IP
+        options.AddFixedWindowLimiter("api", limiterOptions =>
+        {
+            limiterOptions.PermitLimit              = 200;
+            limiterOptions.Window                   = TimeSpan.FromMinutes(1);
+            limiterOptions.QueueProcessingOrder     = QueueProcessingOrder.OldestFirst;
+            limiterOptions.QueueLimit               = 10;
+        });
+    });
+
     // ── CORS (configure for your frontend origin in production) ───────────────
     builder.Services.AddCors(options =>
     {
@@ -199,6 +225,42 @@ try
     });
 
     app.UseMiddleware<ExceptionHandlingMiddleware>();
+
+    // ── Headers de seguridad HTTP — OWASP Secure Headers Project ─────────────
+    app.Use(async (context, next) =>
+    {
+        var h = context.Response.Headers;
+
+        // Previene ataques XSS y controla recursos cargables
+        h["Content-Security-Policy"] =
+            "default-src 'self'; " +
+            "script-src 'self'; " +
+            "style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data: blob:; " +
+            "font-src 'self'; " +
+            "connect-src 'self'; " +
+            "frame-ancestors 'none'; " +
+            "base-uri 'self'; " +
+            "form-action 'self'";
+
+        // Previene clickjacking
+        h["X-Frame-Options"] = "DENY";
+
+        // Previene MIME-sniffing
+        h["X-Content-Type-Options"] = "nosniff";
+
+        // Controla información enviada en Referer
+        h["Referrer-Policy"] = "strict-origin-when-cross-origin";
+
+        // Deshabilita funcionalidades innecesarias
+        h["Permissions-Policy"] = "geolocation=(), microphone=(), camera=(), payment=()";
+
+        // HSTS ya configurado por app.UseHsts() en producción ✅
+        await next();
+    });
+
+    // Rate limiting middleware
+    app.UseRateLimiter();
 
     if (app.Environment.IsDevelopment())
     {

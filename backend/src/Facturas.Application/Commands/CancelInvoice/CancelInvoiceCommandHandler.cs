@@ -80,14 +80,34 @@ public sealed class CancelInvoiceCommandHandler : IRequestHandler<CancelInvoiceC
                 previousHash:        previousHash,
                 generationTimestamp: now);
 
+            // ── Datos del registro anterior para Encadenamiento SOAP (RD 1007/2023 Anexo I §3) ──
+            string? prevInvoiceNumber = null;
+            string? prevIssueDate     = null;
+            if (latestRecord is not null)
+            {
+                try
+                {
+                    var prevC = JsonSerializer.Deserialize<JsonElement>(latestRecord.ContentJson);
+                    prevInvoiceNumber = prevC.TryGetProperty("InvoiceNumber", out var pn) ? pn.GetString() : null;
+                    prevIssueDate     = prevC.TryGetProperty("IssueDate",     out var pd) ? pd.GetString() : null;
+                }
+                catch { /* no crítico */ }
+            }
+
             var contentJson = JsonSerializer.Serialize(new
             {
                 invoice.InvoiceNumber,
                 invoice.SeriesCode,
-                RecordType         = RecordType.Anulacion.ToString(),
-                CancellationReason = command.Reason,
-                CancelledAt        = now.ToString("O"),
-                IssuerTaxId        = issuer.TaxId
+                IssueDate            = invoice.IssueDate.ToString("O"),
+                IssuerTaxId          = issuer.TaxId,
+                IssuerName           = issuer.Name,
+                RecordType           = RecordType.Anulacion.ToString(),
+                CancellationReason   = command.Reason,
+                CancelledAt          = now.ToString("O"),
+                GenerationTimestamp  = now.ToString("O"),
+                PreviousInvoiceNumber = prevInvoiceNumber,
+                PreviousIssuerTaxId   = issuer.TaxId,
+                PreviousIssueDate     = prevIssueDate,
             });
 
             var record = InvoiceRecord.Create(

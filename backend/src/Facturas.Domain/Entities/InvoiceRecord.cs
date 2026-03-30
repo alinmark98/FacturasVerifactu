@@ -108,7 +108,9 @@ public sealed class InvoiceRecord : BaseEntity
             PreviousHash = previousHash,
             ContentJson = contentJson,
             CreatedByUserId = createdByUserId,
-            RetainUntil = DateTimeOffset.UtcNow.AddYears(4)
+            // 6 años: LGT Art.66 exige 4 años fiscales; LSC Art.30 exige 6 años contables.
+            // Se usa el plazo más largo para cumplir ambas normas.
+            RetainUntil = DateTimeOffset.UtcNow.AddYears(6)
         };
     }
 

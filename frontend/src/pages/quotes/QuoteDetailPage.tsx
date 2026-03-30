@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { FileDown, FileSpreadsheet } from 'lucide-react'
+import { FileDown, FileSpreadsheet, Pencil } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
+import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import { quotesApi, issuerApi } from '../../api/quotes'
 import { useAuthStore } from '../../store/authStore'
 import { formatEuro, formatDate } from '../../utils/formatters'
@@ -252,7 +253,9 @@ export default function QuoteDetailPage() {
   const queryClient  = useQueryClient()
   const issuerId     = useAuthStore((s) => s.user?.tenantId ?? '')
   const issuerName   = useAuthStore((s) => s.user?.tenantName ?? '')
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionError, setActionError]     = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmCancel, setConfirmCancel] = useState(false)
 
   const { data: quote, isLoading } = useQuery({
     queryKey: ['quotes', id],
@@ -309,6 +312,7 @@ export default function QuoteDetailPage() {
 
 
   return (
+    <>
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
@@ -344,6 +348,13 @@ export default function QuoteDetailPage() {
           {quote.status === 'Draft' && (
             <>
               <button
+                onClick={() => navigate(`/quotes/${id}/edit`)}
+                className="flex items-center gap-1.5 h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-colors"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Editar
+              </button>
+              <button
                 onClick={() => handleAction(() => sendMutation.mutateAsync(), 'marcar como enviado')}
                 disabled={sendMutation.isPending}
                 className="h-9 px-4 rounded-xl bg-tertiary-fixed text-on-tertiary-fixed-variant text-[13px] font-medium hover:brightness-95 transition-all disabled:opacity-60"
@@ -351,7 +362,7 @@ export default function QuoteDetailPage() {
                 Marcar enviado
               </button>
               <button
-                onClick={() => { if (confirm('¿Eliminar este presupuesto?')) handleAction(() => deleteMutation.mutateAsync(), 'eliminar') }}
+                onClick={() => setConfirmDelete(true)}
                 disabled={deleteMutation.isPending}
                 className="h-9 px-4 rounded-xl text-error text-[13px] font-medium hover:bg-error-container transition-colors disabled:opacity-60"
               >
@@ -379,7 +390,7 @@ export default function QuoteDetailPage() {
           )}
           {quote.status !== 'Cancelled' && quote.status !== 'Rejected' && (
             <button
-              onClick={() => { if (confirm('¿Anular este presupuesto?')) handleAction(() => cancelMutation.mutateAsync(), 'anular') }}
+              onClick={() => setConfirmCancel(true)}
               disabled={cancelMutation.isPending}
               className="h-9 w-9 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-error-container hover:text-error transition-colors"
               title="Anular presupuesto"
@@ -486,5 +497,28 @@ export default function QuoteDetailPage() {
         )}
       </div>
     </motion.div>
+
+    {/* Confirmation dialogs */}
+    <ConfirmDialog
+      open={confirmDelete}
+      title="Eliminar presupuesto"
+      message={`¿Estás seguro de que quieres eliminar el presupuesto ${fullNum}? Esta acción no se puede deshacer.`}
+      confirmLabel="Eliminar"
+      variant="danger"
+      loading={deleteMutation.isPending}
+      onConfirm={() => handleAction(() => deleteMutation.mutateAsync(), 'eliminar')}
+      onCancel={() => setConfirmDelete(false)}
+    />
+    <ConfirmDialog
+      open={confirmCancel}
+      title="Anular presupuesto"
+      message={`¿Estás seguro de que quieres anular el presupuesto ${fullNum}? Esta acción no se puede deshacer.`}
+      confirmLabel="Anular"
+      variant="warning"
+      loading={cancelMutation.isPending}
+      onConfirm={() => { setConfirmCancel(false); handleAction(() => cancelMutation.mutateAsync(), 'anular') }}
+      onCancel={() => setConfirmCancel(false)}
+    />
+    </>
   )
 }

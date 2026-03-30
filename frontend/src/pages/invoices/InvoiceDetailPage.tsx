@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Send, ShieldCheck, XCircle, Download } from 'lucide-react'
+import { Send, ShieldCheck, XCircle, Download, RotateCcw } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
+import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import { useInvoice, useIssueInvoice, useSubmitInvoice, useCancelInvoice } from '../../hooks/useInvoices'
 import { invoicesApi } from '../../api/invoices'
 import { formatEuro, formatDate } from '../../utils/formatters'
@@ -23,6 +25,7 @@ export default function InvoiceDetailPage() {
   const issue  = useIssueInvoice()
   const submit = useSubmitInvoice()
   const cancel = useCancelInvoice()
+  const [showRectifyInfo, setShowRectifyInfo] = useState(false)
 
   const downloadXml = async () => {
     try {
@@ -137,6 +140,17 @@ export default function InvoiceDetailPage() {
               </button>
             </>
           )}
+
+          {/* Rectify button — available for any issued/submitted/accepted invoice */}
+          {['Issued', 'Submitted', 'Accepted'].includes(invoice.status) && (
+            <button
+              onClick={() => setShowRectifyInfo(true)}
+              className="flex items-center gap-1.5 h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-colors"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Rectificar
+            </button>
+          )}
         </div>
       </div>
 
@@ -237,5 +251,20 @@ export default function InvoiceDetailPage() {
         )}
       </div>
     </motion.div>
+
+    {/* Rectify info dialog — explains the mandatory 2-step process */}
+    <ConfirmDialog
+      open={showRectifyInfo}
+      title="Rectificar factura"
+      variant="warning"
+      confirmLabel="Crear factura rectificativa"
+      cancelLabel="Cancelar"
+      message={`Una vez emitida, una factura no puede modificarse ni eliminarse (cadena VeriFactu inmutable). Para corregir un error debes seguir 2 pasos:\n\n① Esta factura rectificativa (R1) va dirigida a ${invoice.customerName} y anula fiscalmente la factura ${fullNum}.\n\n② Después crea una nueva factura correcta para el cliente o importe correcto.`}
+      onConfirm={() => {
+        setShowRectifyInfo(false)
+        navigate(`/invoices/new?rectify=${invoice.id}`)
+      }}
+      onCancel={() => setShowRectifyInfo(false)}
+    />
   )
 }

@@ -78,20 +78,56 @@ public sealed class IssueInvoiceCommandHandler
                 previousHash:        previousHash,
                 generationTimestamp: now);
 
+            // ── Desglose de IVA por tipo (obligatorio en SOAP Desglose — RD 1007/2023 Anexo II) ──
+            var vatGroups = invoice.Lines
+                .GroupBy(l => l.TaxRate)
+                .OrderBy(g => g.Key)
+                .Select(g => new
+                {
+                    TaxRate    = g.Key,
+                    BaseAmount = Math.Round(g.Sum(l => l.TaxableBase), 2, MidpointRounding.AwayFromZero),
+                    TaxAmount  = Math.Round(g.Sum(l => l.TaxAmount),   2, MidpointRounding.AwayFromZero)
+                })
+                .ToList();
+
+            // ── Datos del registro anterior para Encadenamiento SOAP (RD 1007/2023 Anexo I §3) ──
+            string? prevInvoiceNumber = null;
+            string? prevIssueDate     = null;
+            if (latestRecord is not null)
+            {
+                try
+                {
+                    var prevC = JsonSerializer.Deserialize<JsonElement>(latestRecord.ContentJson);
+                    prevInvoiceNumber = prevC.TryGetProperty("InvoiceNumber", out var pn) ? pn.GetString() : null;
+                    prevIssueDate     = prevC.TryGetProperty("IssueDate",     out var pd) ? pd.GetString() : null;
+                }
+                catch { /* no crítico — encadenamiento usa Huella como fallback */ }
+            }
+
             var contentJson = JsonSerializer.Serialize(new
             {
                 invoice.InvoiceNumber,
                 invoice.SeriesCode,
-                InvoiceType   = invoice.InvoiceType.ToString(),
-                IssueDate     = invoice.IssueDate.ToString("O"),
-                IssuerTaxId   = issuer.TaxId,
-                IssuerName    = issuer.Name,
-                CustomerTaxId = customer?.TaxId ?? "",
-                CustomerName  = customer?.Name  ?? "",
+                InvoiceType          = invoice.InvoiceType.ToString(),
+                IssueDate            = invoice.IssueDate.ToString("O"),
+                IssuerTaxId          = issuer.TaxId,
+                IssuerName           = issuer.Name,
+                CustomerTaxId        = customer?.TaxId ?? "",
+                CustomerName         = customer?.Name  ?? "",
+                DescripcionOperacion = !string.IsNullOrWhiteSpace(invoice.Notes)
+                                       ? invoice.Notes
+                                       : $"Factura {invoice.InvoiceType} {invoice.InvoiceNumber}",
                 invoice.TotalTaxableBase,
                 invoice.TotalTaxAmount,
                 invoice.TotalAmount,
                 invoice.CurrencyCode,
+                VatGroups            = vatGroups,
+                // Timestamp exacto usado en el hash — para FechaHoraHusoHorarioFirma en SOAP
+                GenerationTimestamp  = now.ToString("O"),
+                // Datos del registro anterior para EncadenamientoFacturaAnterior
+                PreviousInvoiceNumber = prevInvoiceNumber,
+                PreviousIssuerTaxId   = issuer.TaxId,
+                PreviousIssueDate     = prevIssueDate,
             });
 
             var record = InvoiceRecord.Create(

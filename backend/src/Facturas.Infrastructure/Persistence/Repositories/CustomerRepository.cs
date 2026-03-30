@@ -40,4 +40,15 @@ public sealed class CustomerRepository : ICustomerRepository
         _db.Customers.Add(customer);
         return Task.CompletedTask;
     }
+
+    public async Task<bool> DeactivateAsync(Guid id, Guid issuerId, CancellationToken ct = default)
+    {
+        var customer = await _db.Customers
+            .FirstOrDefaultAsync(c => c.Id == id && c.IssuerId == issuerId, ct);
+
+        if (customer is null) return false;
+
+        customer.Deactivate();
+        return true;
+    }
 }

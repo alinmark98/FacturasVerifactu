@@ -57,6 +57,9 @@ public static class InfrastructureServiceExtensions
         // must NOT be injected into it — it only depends on ICertificateStore and IConfiguration.
         services.AddSingleton<IAEATService, AEATService>();
 
+        // Worker outbox: procesa registros Pending cada 5 minutos (RD 1007/2023 Art. 12)
+        services.AddHostedService<VeriFactuSubmissionWorker>();
+
         return services;
     }
 }

@@ -46,15 +46,16 @@ public sealed class HashService : IHashService
         var timestampStr = spainTime.ToString(TimestampFormat);
         var offsetStr = FormatOffset(spainTime.Offset);
 
+        // RD 1007/2023 Anexo I §2.2 — formato obligatorio KEY=VALUE&KEY=VALUE&...
         var content = string.Concat(
-            issuerTaxId, FieldSeparator,
-            invoiceNumber, FieldSeparator,
-            issueDate.ToString(DateFormat), FieldSeparator,
-            invoiceType, FieldSeparator,
-            cuotaTotal, FieldSeparator,
-            importeTotal, FieldSeparator,
-            previousHash, FieldSeparator,
-            timestampStr, offsetStr);
+            "IDEmisorFactura=",           issuerTaxId,                    "&",
+            "NumSerieFactura=",           invoiceNumber,                  "&",
+            "FechaExpedicionFactura=",    issueDate.ToString(DateFormat), "&",
+            "TipoFactura=",               invoiceType,                    "&",
+            "CuotaTotal=",                cuotaTotal,                     "&",
+            "ImporteTotal=",              importeTotal,                   "&",
+            "Huella=",                    previousHash,                   "&",
+            "FechaHoraHusoHorarioFirma=", timestampStr,                   offsetStr);
 
         return ComputeSha256(content);
     }

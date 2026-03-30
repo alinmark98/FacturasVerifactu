@@ -1,54 +1,68 @@
 import { apiClient } from './client'
 
-export interface CounterpartySummary {
+// Mirrors backend CustomerResponseDto
+export interface CustomerSummary {
   id: string
-  displayName: string
-  nif: string
+  issuerId: string
+  taxId: string
+  name: string
+  tradeName?: string
+  address: string
+  postalCode: string
   city: string
+  provinceCode: string
+  countryCode: string
   email?: string
   phone?: string
-}
-
-export interface CounterpartyDetail extends CounterpartySummary {
-  legalName: string
-  address?: string
-  postalCode?: string
-  province?: string
-  country: string
   isActive: boolean
   createdAt: string
 }
 
-export interface CreateCounterpartyRequest {
-  legalName: string
-  displayName: string
-  nif: string
+// Mirrors backend CreateCustomerDto
+export interface CreateCustomerRequest {
+  issuerId: string
+  taxId: string
+  name: string
+  tradeName?: string
   email?: string
   phone?: string
   address?: string
   city?: string
   postalCode?: string
-  province?: string
-  country?: string
+  provinceCode?: string
+  countryCode?: string
 }
 
-export const counterpartiesApi = {
-  list: async (params: { search?: string; page?: number; pageSize?: number } = {}) => {
-    const { data } = await apiClient.get('/counterparties', { params })
-    return data as { items: CounterpartySummary[]; totalCount: number; page: number; totalPages: number }
+// Mirrors backend UpdateCustomerDto
+export interface UpdateCustomerRequest {
+  name: string
+  tradeName?: string
+  email?: string
+  phone?: string
+  address?: string
+  city?: string
+  postalCode?: string
+  provinceCode?: string
+}
+
+export const customersApi = {
+  list: async (params: { issuerId: string; search?: string }) => {
+    const { data } = await apiClient.get('/customers', { params })
+    return data as CustomerSummary[]
   },
 
-  getById: async (id: string): Promise<CounterpartyDetail> => {
-    const { data } = await apiClient.get(`/counterparties/${id}`)
+  getById: async (id: string): Promise<CustomerSummary> => {
+    const { data } = await apiClient.get(`/customers/${id}`)
     return data
   },
 
-  create: async (payload: CreateCounterpartyRequest): Promise<string> => {
-    const { data } = await apiClient.post('/counterparties', payload)
-    return data.id
+  create: async (payload: CreateCustomerRequest): Promise<CustomerSummary> => {
+    const { data } = await apiClient.post('/customers', payload)
+    return data
   },
 
-  update: async (id: string, payload: Partial<CreateCounterpartyRequest>): Promise<void> => {
-    await apiClient.put(`/counterparties/${id}`, payload)
+  update: async (id: string, payload: UpdateCustomerRequest): Promise<CustomerSummary> => {
+    const { data } = await apiClient.put(`/customers/${id}`, payload)
+    return data
   },
 }

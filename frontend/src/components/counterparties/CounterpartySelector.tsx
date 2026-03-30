@@ -2,8 +2,9 @@ import { useState, useRef } from 'react'
 import { Search, Plus, Check } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useQuery } from '@tanstack/react-query'
-import { apiClient } from '../../api/client'
 import { useNavigate } from 'react-router-dom'
+import { customersApi } from '../../api/counterparties'
+import { useAuthStore } from '../../store/authStore'
 
 interface Props {
   value?: string
@@ -11,31 +12,21 @@ interface Props {
   error?: string
 }
 
-interface CounterpartySummary {
-  id: string
-  displayName: string
-  nif: string
-  city: string
-}
-
 export function CounterpartySelector({ value, onChange, error }: Props) {
-  const navigate = useNavigate()
-  const [open, setOpen] = useState(false)
+  const navigate  = useNavigate()
+  const issuerId  = useAuthStore((s) => s.user?.tenantId ?? '')
+  const [open, setOpen]     = useState(false)
   const [search, setSearch] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const { data } = useQuery({
-    queryKey: ['counterparties', 'selector', search],
-    queryFn: async (): Promise<CounterpartySummary[]> => {
-      const { data } = await apiClient.get('/counterparties', {
-        params: { search, pageSize: 8 },
-      })
-      return data.items
-    },
+  const { data: customers = [] } = useQuery({
+    queryKey: ['customers', 'selector', issuerId, search],
+    queryFn:  () => customersApi.list({ issuerId, search: search || undefined }),
+    enabled:  !!issuerId,
     staleTime: 10_000,
   })
 
-  const selected = data?.find((c) => c.id === value)
+  const selected = customers.find((c) => c.id === value)
 
   return (
     <div className="relative">
@@ -46,14 +37,14 @@ export function CounterpartySelector({ value, onChange, error }: Props) {
         className={clsx(
           'w-full h-10 flex items-center justify-between px-3.5 rounded-lg border text-sm text-left transition-all duration-150',
           'hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400',
-          error ? 'border-red-300' : 'border-gray-200',
+          error   ? 'border-red-300' : 'border-gray-200',
           selected ? 'text-gray-900' : 'text-gray-400'
         )}
       >
         {selected ? (
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-medium truncate">{selected.displayName}</span>
-            <span className="text-gray-400 text-xs flex-shrink-0">{selected.nif}</span>
+            <span className="font-medium truncate">{selected.tradeName || selected.name}</span>
+            <span className="text-gray-400 text-xs flex-shrink-0 font-mono">{selected.taxId}</span>
           </div>
         ) : (
           'Seleccionar cliente...'
@@ -64,11 +55,9 @@ export function CounterpartySelector({ value, onChange, error }: Props) {
       {/* Dropdown */}
       {open && (
         <>
-          {/* Backdrop */}
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-
           <div className="absolute top-full left-0 right-0 mt-1.5 z-20 bg-white rounded-xl border border-gray-200 shadow-lg overflow-hidden">
-            {/* Search input */}
+            {/* Search */}
             <div className="p-2 border-b border-gray-100">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400" />
@@ -84,7 +73,7 @@ export function CounterpartySelector({ value, onChange, error }: Props) {
 
             {/* Results */}
             <div className="max-h-56 overflow-y-auto py-1">
-              {!data?.length ? (
+              {!customers.length ? (
                 <div className="px-3 py-4 text-center">
                   <p className="text-sm text-gray-500">No se encontraron clientes.</p>
                   <button
@@ -97,7 +86,7 @@ export function CounterpartySelector({ value, onChange, error }: Props) {
                   </button>
                 </div>
               ) : (
-                data.map((c) => (
+                customers.map((c) => (
                   <button
                     key={c.id}
                     type="button"
@@ -108,8 +97,8 @@ export function CounterpartySelector({ value, onChange, error }: Props) {
                     )}
                   >
                     <div className="text-left min-w-0">
-                      <p className="font-medium text-gray-900 truncate">{c.displayName}</p>
-                      <p className="text-xs text-gray-400 mt-0.5">{c.nif} · {c.city}</p>
+                      <p className="font-medium text-gray-900 truncate">{c.tradeName || c.name}</p>
+                      <p className="text-xs text-gray-400 mt-0.5 font-mono">{c.taxId} · {c.city}</p>
                     </div>
                     {c.id === value && <Check className="h-4 w-4 text-blue-600 flex-shrink-0" />}
                   </button>
@@ -117,7 +106,7 @@ export function CounterpartySelector({ value, onChange, error }: Props) {
               )}
             </div>
 
-            {/* Footer: create new */}
+            {/* Footer */}
             <div className="border-t border-gray-100 px-3 py-2">
               <button
                 type="button"

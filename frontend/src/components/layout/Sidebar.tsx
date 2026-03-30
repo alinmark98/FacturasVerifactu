@@ -1,18 +1,27 @@
-import { NavLink } from 'react-router-dom'
+import { NavLink, useNavigate } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { LogOut } from 'lucide-react'
 import { Icon } from '../ui/Icon'
 import { useAuthStore } from '../../store/authStore'
+import { authApi } from '../../api/auth'
 
 const navItems = [
   { to: '/dashboard', icon: 'home', label: 'Inicio' },
   { to: '/invoices', icon: 'description', label: 'Facturas' },
+  { to: '/quotes', icon: 'request_quote', label: 'Presupuestos' },
   { to: '/counterparties', icon: 'group', label: 'Clientes' },
   { to: '/verifactu', icon: 'verified_user', label: 'VeriFactu' },
 ]
 
 export default function Sidebar() {
   const { user, logout } = useAuthStore()
+  const navigate = useNavigate()
+
+  const handleLogout = async () => {
+    try { await authApi.logout() } catch { /* ignore network errors on logout */ }
+    logout()
+    navigate('/login', { replace: true })
+  }
 
   return (
     <aside className="h-screen w-[200px] flex-shrink-0 flex flex-col bg-slate-50 py-8 px-4 justify-between select-none">
@@ -84,7 +93,7 @@ export default function Sidebar() {
             </div>
           </div>
           <button
-            onClick={logout}
+            onClick={handleLogout}
             title="Cerrar sesión"
             className="h-7 w-7 flex items-center justify-center rounded-lg text-on-surface-variant/40 hover:text-on-surface-variant hover:bg-surface-container transition-colors flex-shrink-0"
           >

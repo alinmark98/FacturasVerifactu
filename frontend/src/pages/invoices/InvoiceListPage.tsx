@@ -1,163 +1,363 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
+import { SlidersHorizontal, X, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import { useInvoices } from '../../hooks/useInvoices'
 import { formatEuro, formatDate } from '../../utils/formatters'
 import type { InvoiceStatus } from '../../types/invoice.types'
 
+const PAGE_SIZE = 50
+
 const STATUS_OPTIONS = [
-  { value: '', label: 'Todas' },
-  { value: 'Draft', label: 'Borradores' },
-  { value: 'Issued', label: 'Emitidas' },
-  { value: 'Submitted', label: 'En AEAT' },
-  { value: 'Accepted', label: 'Aceptadas' },
-  { value: 'Cancelled', label: 'Anuladas' },
+  { value: '',          label: 'Todas'    },
+  { value: 'Draft',     label: 'Borrador' },
+  { value: 'Issued',    label: 'Emitida'  },
+  { value: 'Submitted', label: 'En AEAT'  },
+  { value: 'Accepted',  label: 'Aceptada' },
+  { value: 'Rejected',  label: 'Rechazada'},
+  { value: 'Cancelled', label: 'Anulada'  },
 ]
 
-const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: string }> = {
-  Draft: { label: 'Borrador', bg: 'bg-surface-container-high', text: 'text-on-surface-variant' },
-  Issued: { label: 'Emitida', bg: 'bg-tertiary-fixed', text: 'text-on-tertiary-fixed-variant' },
-  Submitted: { label: 'Enviada', bg: 'bg-secondary-fixed', text: 'text-on-secondary-fixed-variant' },
-  Accepted: { label: 'Aceptada', bg: 'bg-primary-fixed', text: 'text-on-primary-fixed-variant' },
-  Rejected: { label: 'Rechazada', bg: 'bg-error-container', text: 'text-on-error-container' },
-  Cancelled: { label: 'Anulada', bg: 'bg-error-container', text: 'text-on-error-container' },
+const STATUS_CFG: Record<InvoiceStatus, { label: string; bg: string; text: string }> = {
+  Draft:     { label: 'Borrador',  bg: 'bg-surface-container-high',        text: 'text-on-surface-variant' },
+  Issued:    { label: 'Emitida',   bg: 'bg-tertiary-fixed',                 text: 'text-on-tertiary-fixed-variant' },
+  Submitted: { label: 'Enviada',   bg: 'bg-secondary-fixed',                text: 'text-on-secondary-fixed-variant' },
+  Accepted:  { label: 'Aceptada',  bg: 'bg-primary-fixed',                  text: 'text-on-primary-fixed-variant' },
+  Rejected:  { label: 'Rechazada', bg: 'bg-error-container',                text: 'text-on-error-container' },
+  Cancelled: { label: 'Anulada',   bg: 'bg-error-container',                text: 'text-on-error-container' },
+}
+
+function fmtFilterDate(iso: string) {
+  if (!iso) return ''
+  const [y, m, d] = iso.split('-')
+  return `${d}/${m}/${y}`
+}
+
+// Appends T00:00:00Z to a YYYY-MM-DD string to ensure unambiguous UTC comparison on the backend.
+function toUtcDay(iso: string) {
+  return iso ? iso + 'T00:00:00Z' : undefined
 }
 
 export default function InvoiceListPage() {
   const navigate = useNavigate()
-  const [search, setSearch] = useState('')
+
+  const [search,       setSearch]       = useState('')
+  const [filtersOpen,  setFiltersOpen]  = useState(false)
   const [statusFilter, setStatusFilter] = useState('')
+  const [dateFrom,     setDateFrom]     = useState('')
+  const [dateTo,       setDateTo]       = useState('')
+  const [page,         setPage]         = useState(1)
+
+  const activeFilterCount = [statusFilter, dateFrom, dateTo].filter(Boolean).length
 
   const { data, isLoading } = useInvoices({
-    search: search || undefined,
-    status: statusFilter || undefined,
+    search:   search || undefined,
+    status:   statusFilter || undefined,
+    dateFrom: toUtcDay(dateFrom),
+    dateTo:   toUtcDay(dateTo),
+    page,
+    pageSize: PAGE_SIZE,
   })
+
+  const items      = data?.items      ?? []
+  const totalCount = data?.totalCount ?? 0
+  const totalPages = data?.totalPages ?? 1
+
+  function applyFilter(fn: () => void) {
+    fn()
+    setPage(1)
+  }
+
+  function clearAll() {
+    setStatusFilter('')
+    setDateFrom('')
+    setDateTo('')
+    setPage(1)
+  }
 
   return (
     <div>
       {/* Header */}
       <div className="flex items-start justify-between mb-8">
         <div>
-          <h1 className="text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">Facturas</h1>
+          <h1 className="text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
+            Facturas
+          </h1>
           <p className="text-[15px] text-on-surface-variant mt-2">
-            {data?.totalCount ? `${data.totalCount} en total` : 'Todas tus facturas'}
+            {totalCount ? `${totalCount} en total` : 'Todas tus facturas'}
           </p>
         </div>
         <button
           onClick={() => navigate('/invoices/new')}
-          className="flex items-center gap-2 bg-primary text-white font-semibold px-5 py-2.5 rounded-full shadow-sm hover:brightness-110 transition-all duration-200 text-sm"
+          className="flex items-center gap-2 bg-primary text-white font-semibold px-5 py-2.5 rounded-full shadow-sm hover:brightness-110 transition-all text-sm"
         >
           <Icon name="add" size={18} className="text-white" />
           Nueva factura
         </button>
       </div>
 
-      {/* Search + Filters */}
-      <div className="flex flex-col sm:flex-row gap-3 mb-6">
-        <div className="relative flex-1 max-w-xs">
+      {/* Search + Filtros button */}
+      <div className="flex gap-2 mb-2">
+        <div className="relative flex-1 max-w-sm">
           <Icon name="search" size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant" />
           <input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1) }}
             placeholder="Buscar cliente o número..."
             className="w-full h-10 pl-10 pr-4 rounded-xl border-none bg-surface-container-lowest text-[13.5px] text-on-surface placeholder:text-outline/50 focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all shadow-[0_2px_8px_rgba(0,0,0,0.04)]"
           />
         </div>
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {STATUS_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              onClick={() => setStatusFilter(opt.value)}
-              className={`h-9 px-4 rounded-full text-[13px] font-medium transition-all duration-150 ${
-                statusFilter === opt.value
-                  ? 'bg-primary text-white shadow-sm'
-                  : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-container-highest'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+
+        <button
+          onClick={() => setFiltersOpen((v) => !v)}
+          className={`relative flex items-center gap-2 h-10 px-4 rounded-xl text-[13px] font-semibold transition-all ${
+            filtersOpen
+              ? 'bg-primary text-white'
+              : 'bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container shadow-[0_2px_8px_rgba(0,0,0,0.04)]'
+          }`}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          Filtros
+          {activeFilterCount > 0 && (
+            <span className={`flex items-center justify-center rounded-full text-[10px] font-bold ${
+              filtersOpen ? 'bg-white text-primary' : 'bg-primary text-white'
+            } min-w-[1.125rem] px-1`}>
+              {activeFilterCount}
+            </span>
+          )}
+        </button>
       </div>
 
-      {/* Content */}
-      {isLoading ? (
-        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5">
-          {[...Array(5)].map((_, i) => (
-            <div key={i} className="flex items-center gap-4 px-6 py-4 border-b border-outline-variant/5 last:border-0 animate-pulse">
-              <div className="h-8 w-8 bg-surface-container rounded-full flex-shrink-0" />
-              <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[160px]" />
-              <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[120px]" />
-              <div className="h-3 bg-surface-container rounded-full w-20 ml-auto" />
+      {/* Filter panel */}
+      <AnimatePresence>
+        {filtersOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.15 }}
+            className="mb-3 p-4 bg-surface-container-lowest rounded-2xl border border-outline-variant/10 shadow-[0_4px_20px_rgba(0,0,0,0.04)] space-y-4"
+          >
+            {/* Estado */}
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant mb-2">Estado</p>
+              <div className="flex flex-wrap gap-1.5">
+                {STATUS_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    onClick={() => applyFilter(() => setStatusFilter(opt.value))}
+                    className={`h-8 px-3.5 rounded-full text-[12.5px] font-medium transition-all ${
+                      statusFilter === opt.value
+                        ? 'bg-primary text-white shadow-sm'
+                        : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          ))}
+
+            {/* Período */}
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant mb-2">Período</p>
+              <div className="flex items-end gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-[11px] text-on-surface-variant">Desde</label>
+                  <input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(e) => applyFilter(() => setDateFrom(e.target.value))}
+                    className="h-9 px-3 rounded-xl border border-outline-variant/20 bg-surface text-[13px] text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-[11px] text-on-surface-variant">Hasta</label>
+                  <input
+                    type="date"
+                    value={dateTo}
+                    min={dateFrom || undefined}
+                    onChange={(e) => applyFilter(() => setDateTo(e.target.value))}
+                    className="h-9 px-3 rounded-xl border border-outline-variant/20 bg-surface text-[13px] text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                  />
+                </div>
+                {activeFilterCount > 0 && (
+                  <button
+                    onClick={clearAll}
+                    className="h-9 text-[12px] text-primary font-semibold hover:underline"
+                  >
+                    Limpiar todo
+                  </button>
+                )}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Active filter chips */}
+      {activeFilterCount > 0 && (
+        <div className="flex flex-wrap gap-1.5 mb-4">
+          {statusFilter && (
+            <Chip
+              label={`Estado: ${STATUS_OPTIONS.find((o) => o.value === statusFilter)?.label}`}
+              onRemove={() => applyFilter(() => setStatusFilter(''))}
+            />
+          )}
+          {dateFrom && (
+            <Chip label={`Desde: ${fmtFilterDate(dateFrom)}`} onRemove={() => applyFilter(() => setDateFrom(''))} />
+          )}
+          {dateTo && (
+            <Chip label={`Hasta: ${fmtFilterDate(dateTo)}`} onRemove={() => applyFilter(() => setDateTo(''))} />
+          )}
         </div>
-      ) : !data?.items.length ? (
-        <EmptyState hasSearch={!!search} onNew={() => navigate('/invoices/new')} />
+      )}
+
+      {/* Table */}
+      {isLoading ? (
+        <Skeleton />
+      ) : !items.length ? (
+        <EmptyState hasFilters={!!search || activeFilterCount > 0} onClear={clearAll} onNew={() => navigate('/invoices/new')} />
       ) : (
-        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5 shadow-[0_4px_20px_rgba(0,0,0,0.02)] overflow-hidden">
-          {/* Table header */}
-          <div className="grid grid-cols-[auto_2fr_1fr_1fr_auto_auto] gap-4 px-6 py-3 border-b border-outline-variant/10">
-            {['', 'Cliente', 'Número', 'Fecha', 'Estado', 'Total'].map((h) => (
-              <span key={h} className="text-[0.6875rem] font-semibold text-on-surface-variant uppercase tracking-wider">
-                {h}
-              </span>
-            ))}
+        <>
+          <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5 shadow-[0_4px_20px_rgba(0,0,0,0.02)] overflow-hidden">
+            <div className="grid grid-cols-[auto_2fr_1fr_1fr_auto_auto] gap-4 px-6 py-3 border-b border-outline-variant/10">
+              {['', 'Cliente', 'Número', 'Fecha', 'Estado', 'Total'].map((h) => (
+                <span key={h} className="text-[0.6875rem] font-semibold text-on-surface-variant uppercase tracking-wider">
+                  {h}
+                </span>
+              ))}
+            </div>
+
+            {items.map((inv, i) => {
+              const initials = (inv.customerName || '?').charAt(0).toUpperCase()
+              const cfg      = STATUS_CFG[inv.status]
+              const fullNum  = `${inv.seriesCode}-${inv.invoiceNumber}`
+              return (
+                <motion.div
+                  key={inv.id}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ delay: i * 0.02 }}
+                  onClick={() => navigate(`/invoices/${inv.id}`)}
+                  className="grid grid-cols-[auto_2fr_1fr_1fr_auto_auto] gap-4 items-center px-6 py-3.5 hover:bg-surface-container-low cursor-pointer transition-colors border-b border-outline-variant/5 last:border-0"
+                >
+                  <div className="h-8 w-8 rounded-full bg-primary-fixed flex items-center justify-center text-on-primary-fixed-variant text-xs font-bold flex-shrink-0">
+                    {initials}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[13.5px] font-medium text-on-surface truncate">{inv.customerName}</p>
+                    <p className="text-[12px] text-on-surface-variant mt-0.5 truncate font-mono">{inv.customerTaxId}</p>
+                  </div>
+                  <span className="text-[13px] font-mono text-on-surface-variant">{fullNum}</span>
+                  <span className="text-[13px] text-on-surface-variant">{formatDate(inv.issueDate)}</span>
+                  <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold ${cfg.bg} ${cfg.text}`}>
+                    {cfg.label}
+                  </span>
+                  <span className="text-[14px] font-semibold text-on-surface tabular-nums text-right">
+                    {formatEuro(inv.totalAmount)}
+                  </span>
+                </motion.div>
+              )
+            })}
           </div>
 
-          {/* Rows */}
-          {data.items.map((inv, i) => {
-            const initials = (inv.counterpartyName ?? '?').charAt(0).toUpperCase()
-            const cfg = statusConfig[inv.status]
-            return (
-              <motion.div
-                key={inv.id}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.025 }}
-                onClick={() => navigate(`/invoices/${inv.id}`)}
-                className="grid grid-cols-[auto_2fr_1fr_1fr_auto_auto] gap-4 items-center px-6 py-3.5 hover:bg-surface-container-low cursor-pointer transition-colors border-b border-outline-variant/5 last:border-0"
-              >
-                <div className="h-8 w-8 rounded-full bg-primary-fixed flex items-center justify-center text-on-primary-fixed-variant text-xs font-bold flex-shrink-0">
-                  {initials}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[13.5px] font-medium text-on-surface truncate">{inv.counterpartyName}</p>
-                  <p className="text-[12px] text-on-surface-variant mt-0.5 truncate">{inv.counterpartyNif}</p>
-                </div>
-                <span className="text-[13px] font-mono text-on-surface-variant">{inv.fullNumber}</span>
-                <span className="text-[13px] text-on-surface-variant">{formatDate(inv.issueDate)}</span>
-                <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold ${cfg.bg} ${cfg.text}`}>
-                  {cfg.label}
-                </span>
-                <span className="text-[14px] font-semibold text-on-surface tabular-nums text-right">
-                  {formatEuro(inv.totalAmount)}
-                </span>
-              </motion.div>
-            )
-          })}
-        </div>
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            totalCount={totalCount}
+            pageSize={PAGE_SIZE}
+            onPrev={() => setPage((p) => Math.max(1, p - 1))}
+            onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+          />
+        </>
       )}
     </div>
   )
 }
 
-function EmptyState({ hasSearch, onNew }: { hasSearch: boolean; onNew: () => void }) {
+// ── Sub-components ────────────────────────────────────────────────────────────
+
+function Chip({ label, onRemove }: { label: string | undefined; onRemove: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 pl-3 pr-2 py-1 rounded-full bg-primary-fixed text-on-primary-fixed-variant text-[12px] font-medium">
+      {label}
+      <button onClick={onRemove} className="hover:opacity-70 transition-opacity">
+        <X className="h-3 w-3" />
+      </button>
+    </span>
+  )
+}
+
+function Pagination({
+  page, totalPages, totalCount, pageSize, onPrev, onNext,
+}: {
+  page: number; totalPages: number; totalCount: number
+  pageSize: number; onPrev: () => void; onNext: () => void
+}) {
+  const from = Math.min((page - 1) * pageSize + 1, totalCount)
+  const to   = Math.min(page * pageSize, totalCount)
+  return (
+    <div className="flex items-center justify-between mt-4 text-[13px] text-on-surface-variant">
+      <span>Mostrando {from}–{to} de {totalCount}</span>
+      <div className="flex items-center gap-1">
+        <button
+          onClick={onPrev}
+          disabled={page <= 1}
+          className="flex items-center gap-1 px-3 py-1.5 rounded-xl hover:bg-surface-container transition-colors disabled:opacity-30 disabled:cursor-not-allowed font-medium"
+        >
+          <ChevronLeft className="h-4 w-4" /> Anterior
+        </button>
+        <span className="px-3 py-1.5 rounded-xl bg-surface-container font-semibold text-on-surface text-[12px]">
+          {page} / {totalPages}
+        </span>
+        <button
+          onClick={onNext}
+          disabled={page >= totalPages}
+          className="flex items-center gap-1 px-3 py-1.5 rounded-xl hover:bg-surface-container transition-colors disabled:opacity-30 disabled:cursor-not-allowed font-medium"
+        >
+          Siguiente <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function Skeleton() {
+  return (
+    <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5">
+      {[...Array(5)].map((_, i) => (
+        <div key={i} className="flex items-center gap-4 px-6 py-4 border-b border-outline-variant/5 last:border-0 animate-pulse">
+          <div className="h-8 w-8 bg-surface-container rounded-full flex-shrink-0" />
+          <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[160px]" />
+          <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[120px]" />
+          <div className="h-3 bg-surface-container rounded-full w-20 ml-auto" />
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function EmptyState({ hasFilters, onClear, onNew }: { hasFilters: boolean; onClear: () => void; onNew: () => void }) {
   return (
     <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5 flex flex-col items-center justify-center py-24 text-center">
       <div className="h-16 w-16 rounded-3xl bg-surface-container flex items-center justify-center mb-5">
         <Icon name="description" size={32} className="text-outline-variant" />
       </div>
       <h3 className="text-[16px] font-semibold text-on-surface mb-1.5">
-        {hasSearch ? 'Sin resultados' : 'Aún no hay facturas'}
+        {hasFilters ? 'Sin resultados' : 'Aún no hay facturas'}
       </h3>
       <p className="text-[13.5px] text-on-surface-variant max-w-[240px] leading-relaxed mb-6">
-        {hasSearch
-          ? 'Prueba con otro nombre o número de factura.'
-          : 'Crea tu primera factura en menos de 10 segundos.'}
+        {hasFilters
+          ? 'Ninguna factura coincide con los filtros aplicados.'
+          : 'Crea tu primera factura en menos de un minuto.'}
       </p>
-      {!hasSearch && (
+      {hasFilters ? (
+        <button onClick={onClear} className="text-[13px] text-primary font-semibold hover:underline">
+          Limpiar filtros
+        </button>
+      ) : (
         <button
           onClick={onNew}
           className="flex items-center gap-2 bg-primary text-white font-semibold px-5 py-2.5 rounded-full text-sm hover:brightness-110 transition-all"

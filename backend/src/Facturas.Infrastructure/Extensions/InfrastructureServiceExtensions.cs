@@ -1,0 +1,62 @@
+using Facturas.Application.Interfaces;
+using Facturas.Infrastructure.Persistence;
+using Facturas.Infrastructure.Persistence.Repositories;
+using Facturas.Infrastructure.Services;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Facturas.Infrastructure.Extensions;
+
+public static class InfrastructureServiceExtensions
+{
+    public static IServiceCollection AddInfrastructure(
+        this IServiceCollection services,
+        IConfiguration configuration)
+    {
+        // ── EF Core / PostgreSQL ──────────────────────────────────────────────
+        services.AddDbContext<FacturasDbContext>(options =>
+        {
+            options.UseNpgsql(
+                configuration.GetConnectionString("DefaultConnection"),
+                npgsql =>
+                {
+                    npgsql.MigrationsAssembly(typeof(FacturasDbContext).Assembly.FullName);
+                    npgsql.EnableRetryOnFailure(
+                        maxRetryCount: 5,
+                        maxRetryDelay: TimeSpan.FromSeconds(30),
+                        errorCodesToAdd: null);
+                });
+
+            // In development, log all SQL
+            if (configuration.GetValue<bool>("Logging:EnableDetailedSql"))
+                options.EnableSensitiveDataLogging().EnableDetailedErrors();
+        });
+
+        // ── Repositories ──────────────────────────────────────────────────────
+        services.AddScoped<IInvoiceRepository, InvoiceRepository>();
+        services.AddScoped<IInvoiceRecordRepository, InvoiceRecordRepository>();
+        services.AddScoped<IInvoiceSeriesRepository, InvoiceSeriesRepository>();
+        services.AddScoped<IIssuerRepository, IssuerRepository>();
+        services.AddScoped<ICustomerRepository, CustomerRepository>();
+        services.AddScoped<IAuditLogRepository, AuditLogRepository>();
+        services.AddScoped<IQuoteRepository, QuoteRepository>();
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
+
+        // ── Domain services ───────────────────────────────────────────────────
+        services.AddSingleton<IHashService, HashService>();
+        // CertificateProtector must be registered before CertificateStore (it is a dependency)
+        services.AddSingleton<ICertificateProtector, CertificateProtector>();
+        services.AddSingleton<ICertificateStore, CertificateStore>();
+        services.AddScoped<IFacturaeXmlService, FacturaeXmlService>();
+        services.AddSingleton<IQrCodeService, QrCodeService>();
+        services.AddHostedService<RetentionComplianceService>();
+
+        // AEATService is singleton because it owns cached HttpClient instances
+        // (one per issuer certificate thumbprint). Scoped services (repositories)
+        // must NOT be injected into it — it only depends on ICertificateStore and IConfiguration.
+        services.AddSingleton<IAEATService, AEATService>();
+
+        return services;
+    }
+}

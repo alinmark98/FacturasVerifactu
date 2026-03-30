@@ -1,16 +1,25 @@
+// Matches backend InvoiceStatus enum
 export type InvoiceStatus = 'Draft' | 'Issued' | 'Submitted' | 'Accepted' | 'Rejected' | 'Cancelled'
-export type InvoiceType = 'Standard' | 'Simplified' | 'RectificationLegal' | 'RectificationCalc' | 'RectificationReturn'
+
+// Matches backend InvoiceType enum (AEAT VeriFactu types)
+export type InvoiceType = 'F1' | 'F2' | 'F3' | 'R1' | 'R2' | 'R3' | 'R4' | 'R5'
+
+// Matches backend TaxType enum (Spanish tax regimes)
+export type TaxType = 'IVA' | 'IGIC' | 'IPSI'
 
 export interface InvoiceLineSummary {
   id: string
   lineNumber: number
   description: string
   quantity: number
-  unitPrice: number
-  vatRate: number
-  discountPercent: number
-  netAmount: number
-  vatAmount: number
+  unitPriceWithoutTax: number
+  discountRate: number
+  discountAmount: number
+  grossAmount: number
+  taxableBase: number
+  taxType: TaxType
+  taxRate: number
+  taxAmount: number
   totalAmount: number
 }
 
@@ -21,37 +30,84 @@ export interface VeriFactuInfo {
   aeatCode?: string
 }
 
+// Matches backend InvoiceListDto
 export interface InvoiceSummary {
   id: string
-  fullNumber: string
-  series: string
-  number: string
-  issueDate: string
-  dueDate?: string
-  counterpartyName: string
-  counterpartyNif: string
+  invoiceNumber: string
+  seriesCode: string
+  invoiceType: InvoiceType
   status: InvoiceStatus
-  type: InvoiceType
-  totalNetAmount: number
-  totalVatAmount: number
+  issueDate: string
   totalAmount: number
+  totalTaxableBase: number
+  totalTaxAmount: number
+  currencyCode: string
+  createdAt: string
+  customerName: string
+  customerTaxId: string
 }
 
-export interface InvoiceDetail extends InvoiceSummary {
+// Matches backend InvoiceDto
+export interface InvoiceDetail {
+  id: string
+  issuerId: string
+  customerId: string
+  seriesCode: string
+  invoiceNumber: string
+  invoiceType: InvoiceType
+  status: InvoiceStatus
+  issueDate: string
   operationDate?: string
-  counterpartyAddress?: string
+  currencyCode: string
+  exchangeRate: number
+  totalTaxableBase: number
+  totalTaxAmount: number
+  totalAmount: number
   notes?: string
-  paymentTerms?: string
+  rectifiedInvoiceId?: string
+  rectificationReason?: string
+  createdAt: string
   lines: InvoiceLineSummary[]
-  veriFactu?: VeriFactuInfo
-  issuedAt?: string
-  submittedAt?: string
+  customerName: string
+  customerTaxId: string
 }
 
+// Matches backend PaginatedInvoicesDto
 export interface PaginatedList<T> {
   items: T[]
   page: number
   pageSize: number
   totalCount: number
   totalPages: number
+}
+
+export interface InvoiceStats {
+  totalIssuedThisMonth: number
+  totalAmountThisMonth: number
+  pendingInvoices: number
+  acceptedByAeat: number
+}
+
+export interface PaginatedInvoicesResponse extends PaginatedList<InvoiceSummary> {
+  stats: InvoiceStats
+}
+
+// VeriFactu ledger entry — matches backend LedgerEntryDto
+export interface LedgerEntry {
+  recordId: string
+  invoiceId: string
+  fullNumber: string
+  customerName: string
+  customerTaxId: string
+  issueDate: string
+  totalAmount: number
+  status: InvoiceStatus
+  recordType: string
+  sequenceNumber: number
+  contentHash: string
+  previousHash: string
+  submissionState: string
+  submittedAt?: string
+  aeatCsv?: string
+  createdAt: string
 }

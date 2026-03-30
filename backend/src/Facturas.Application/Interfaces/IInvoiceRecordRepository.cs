@@ -1,0 +1,18 @@
+using Facturas.Domain.Entities;
+
+namespace Facturas.Application.Interfaces;
+
+/// <summary>
+/// Read/append-only repository for the immutable invoice ledger.
+/// NO update or delete operations are exposed — enforced at both application and DB level.
+/// </summary>
+public interface IInvoiceRecordRepository
+{
+    Task<InvoiceRecord?> GetByIdAsync(Guid id, CancellationToken ct = default);
+    Task<InvoiceRecord?> GetLatestByIssuerAsync(Guid issuerId, CancellationToken ct = default);
+    // GetNextSequenceNumberAsync removed: sequence numbers are now acquired atomically
+    // via IInvoiceSeriesRepository.AcquireNextVeriFactuSequenceAsync.
+    Task<IReadOnlyList<InvoiceRecord>> GetByInvoiceIdAsync(Guid invoiceId, CancellationToken ct = default);
+    Task<IReadOnlyList<InvoiceRecord>> GetPendingSubmissionsAsync(CancellationToken ct = default);
+    Task AddAsync(InvoiceRecord record, CancellationToken ct = default);
+}

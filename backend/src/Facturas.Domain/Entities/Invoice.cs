@@ -1,0 +1,173 @@
+using Facturas.Domain.Enums;
+using Facturas.Domain.Exceptions;
+
+namespace Facturas.Domain.Entities;
+
+/// <summary>
+/// Logical invoice aggregate root.
+///
+/// This entity tracks the CURRENT STATUS of an invoice but is NOT the immutable ledger.
+/// All fiscal evidence lives in InvoiceRecord (append-only).
+///
+/// VERIFACTU COMPLIANCE NOTE (RD 1007/2023):
+///   - Status transitions are one-way; no row is ever deleted.
+///   - Financial amounts are computed from lines and stored for fast query.
+///   - The immutable audit trail is maintained via InvoiceRecord.
+/// </summary>
+public sealed class Invoice : BaseEntity
+{
+    // ── Identity ──────────────────────────────────────────────────────────────
+    public Guid IssuerId { get; private set; }
+    public Guid CustomerId { get; private set; }
+
+    public string SeriesCode { get; private set; } = default!;   // e.g. "A"
+    public string InvoiceNumber { get; private set; } = default!; // e.g. "A-2024-001"
+    public InvoiceType InvoiceType { get; private set; }
+
+    // ── Dates ─────────────────────────────────────────────────────────────────
+    public DateTimeOffset IssueDate { get; private set; }
+    public DateTimeOffset? OperationDate { get; private set; }    // Fecha operación
+
+    // ── Amounts (EUR, 2dp) ────────────────────────────────────────────────────
+    public string CurrencyCode { get; private set; } = "EUR";
+    public decimal ExchangeRate { get; private set; } = 1m;
+
+    public decimal TotalTaxableBase { get; private set; }
+    public decimal TotalTaxAmount { get; private set; }
+    public decimal TotalAmount { get; private set; }
+
+    // ── Rectification (for R1–R5 types) ──────────────────────────────────────
+    public Guid? RectifiedInvoiceId { get; private set; }
+    public string? RectificationReason { get; private set; }
+
+    // ── Status ────────────────────────────────────────────────────────────────
+    public InvoiceStatus Status { get; private set; } = InvoiceStatus.Draft;
+
+    // ── Additional data ───────────────────────────────────────────────────────
+    public string? Notes { get; private set; }
+
+    // ── Retention (RD 1007/2023 Art. 3.6 — mínimo 4 años) ────────────────────
+    public DateTimeOffset RetainUntil { get; private set; }
+
+    // ── Navigation ────────────────────────────────────────────────────────────
+    public Issuer Issuer { get; private set; } = default!;
+    public Customer Customer { get; private set; } = default!;
+    public Invoice? RectifiedInvoice { get; private set; }
+
+    public IReadOnlyCollection<InvoiceLine> Lines => _lines.AsReadOnly();
+    private readonly List<InvoiceLine> _lines = [];
+
+    public IReadOnlyCollection<InvoiceRecord> Records => _records.AsReadOnly();
+    private readonly List<InvoiceRecord> _records = [];
+
+    private Invoice() { }
+
+    // ── Factory ───────────────────────────────────────────────────────────────
+    public static Invoice Create(
+        Guid issuerId,
+        Guid customerId,
+        string seriesCode,
+        string invoiceNumber,
+        InvoiceType invoiceType,
+        DateTimeOffset issueDate,
+        IEnumerable<InvoiceLine> lines,
+        string currencyCode = "EUR",
+        decimal exchangeRate = 1m,
+        DateTimeOffset? operationDate = null,
+        string? notes = null,
+        Guid? rectifiedInvoiceId = null,
+        string? rectificationReason = null,
+        Guid? id = null)
+    {
+        if (issuerId == Guid.Empty)
+            throw new DomainException("INVOICE_ISSUERID_REQUIRED", "IssuerId is required.");
+        if (customerId == Guid.Empty)
+            throw new DomainException("INVOICE_CUSTOMERID_REQUIRED", "CustomerId is required.");
+        if (string.IsNullOrWhiteSpace(invoiceNumber))
+            throw new DomainException("INVOICE_NUMBER_REQUIRED", "Invoice number is required.");
+
+        var isRectifying = invoiceType is InvoiceType.R1 or InvoiceType.R2
+            or InvoiceType.R3 or InvoiceType.R4 or InvoiceType.R5;
+
+        if (isRectifying && rectifiedInvoiceId is null)
+            throw new DomainException("INVOICE_RECTIFIED_ID_REQUIRED",
+                "Rectifying invoices must reference the original invoice.");
+
+        var lineList = lines.ToList();
+        if (lineList.Count == 0)
+            throw new DomainException("INVOICE_LINES_REQUIRED", "An invoice must have at least one line.");
+
+        var invoice = new Invoice
+        {
+            Id = id ?? Guid.NewGuid(),
+            IssuerId = issuerId,
+            CustomerId = customerId,
+            SeriesCode = seriesCode.Trim().ToUpperInvariant(),
+            InvoiceNumber = invoiceNumber.Trim(),
+            InvoiceType = invoiceType,
+            IssueDate = issueDate,
+            OperationDate = operationDate,
+            CurrencyCode = currencyCode,
+            ExchangeRate = exchangeRate,
+            Notes = notes?.Trim(),
+            RectifiedInvoiceId = rectifiedInvoiceId,
+            RectificationReason = rectificationReason?.Trim(),
+            RetainUntil = DateTimeOffset.UtcNow.AddYears(4)
+        };
+
+        foreach (var line in lineList)
+            invoice._lines.Add(line);
+
+        invoice.RecalculateTotals();
+        return invoice;
+    }
+
+    // ── State transitions ─────────────────────────────────────────────────────
+    public void MarkAsIssued()
+    {
+        if (Status != InvoiceStatus.Draft)
+            throw new DomainException("INVOICE_INVALID_TRANSITION",
+                $"Cannot issue an invoice in status '{Status}'.");
+        Status = InvoiceStatus.Issued;
+    }
+
+    public void MarkAsSubmitted()
+    {
+        if (Status != InvoiceStatus.Issued)
+            throw new DomainException("INVOICE_INVALID_TRANSITION",
+                $"Cannot submit an invoice in status '{Status}'.");
+        Status = InvoiceStatus.Submitted;
+    }
+
+    public void MarkAsAccepted()
+    {
+        if (Status != InvoiceStatus.Submitted)
+            throw new DomainException("INVOICE_INVALID_TRANSITION",
+                $"Cannot accept an invoice in status '{Status}'.");
+        Status = InvoiceStatus.Accepted;
+    }
+
+    public void MarkAsRejected()
+    {
+        if (Status != InvoiceStatus.Submitted)
+            throw new DomainException("INVOICE_INVALID_TRANSITION",
+                $"Cannot reject an invoice in status '{Status}'.");
+        Status = InvoiceStatus.Rejected;
+    }
+
+    public void Cancel()
+    {
+        if (Status == InvoiceStatus.Cancelled)
+            throw new DomainException("INVOICE_INVALID_TRANSITION",
+                "Invoice is already cancelled.");
+        Status = InvoiceStatus.Cancelled;
+    }
+
+    // ── Internal helpers ─────────────────────────────────────────────────────
+    private void RecalculateTotals()
+    {
+        TotalTaxableBase = _lines.Sum(l => l.TaxableBase);
+        TotalTaxAmount = _lines.Sum(l => l.TaxAmount);
+        TotalAmount = _lines.Sum(l => l.TotalAmount);
+    }
+}

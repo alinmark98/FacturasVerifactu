@@ -14,34 +14,30 @@ function getGreeting() {
 }
 
 const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: string }> = {
-  Draft: { label: 'Borrador', bg: 'bg-surface-container-high', text: 'text-on-surface-variant' },
-  Issued: { label: 'Emitida', bg: 'bg-tertiary-fixed', text: 'text-on-tertiary-fixed-variant' },
-  Submitted: { label: 'En AEAT', bg: 'bg-secondary-fixed', text: 'text-on-secondary-fixed-variant' },
-  Accepted: { label: 'Aceptada', bg: 'bg-primary-fixed', text: 'text-on-primary-fixed-variant' },
-  Rejected: { label: 'Rechazada', bg: 'bg-error-container', text: 'text-on-error-container' },
-  Cancelled: { label: 'Anulada', bg: 'bg-error-container', text: 'text-on-error-container' },
+  Draft:     { label: 'Borrador', bg: 'bg-surface-container-high',  text: 'text-on-surface-variant' },
+  Issued:    { label: 'Emitida',  bg: 'bg-tertiary-fixed',           text: 'text-on-tertiary-fixed-variant' },
+  Submitted: { label: 'En AEAT',  bg: 'bg-secondary-fixed',          text: 'text-on-secondary-fixed-variant' },
+  Accepted:  { label: 'Aceptada', bg: 'bg-primary-fixed',            text: 'text-on-primary-fixed-variant' },
+  Rejected:  { label: 'Rechazada',bg: 'bg-error-container',          text: 'text-on-error-container' },
+  Cancelled: { label: 'Anulada',  bg: 'bg-error-container',          text: 'text-on-error-container' },
 }
 
-const container = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.06 } },
-}
-const item = {
-  hidden: { opacity: 0, y: 12 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.25 } },
-}
+const container = { hidden: {}, show: { transition: { staggerChildren: 0.06 } } }
+const item      = { hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0, transition: { duration: 0.25 } } }
 
 export default function DashboardPage() {
   const navigate = useNavigate()
-  const user = useAuthStore((s) => s.user)
+  const user     = useAuthStore((s) => s.user)
   const { data } = useInvoices({ pageSize: 6 })
 
   const stats = {
-    totalIssued: data?.stats?.totalIssuedThisMonth ?? 0,
-    totalAmount: data?.stats?.totalAmountThisMonth ?? 0,
-    pending: data?.stats?.pendingInvoices ?? 0,
-    accepted: data?.stats?.acceptedByAeat ?? 0,
+    totalAmount:  data?.stats?.totalAmountThisMonth  ?? 0,
+    totalIssued:  data?.stats?.totalIssuedThisMonth  ?? 0,
+    pending:      data?.stats?.pendingInvoices        ?? 0,
+    accepted:     data?.stats?.acceptedByAeat         ?? 0,
   }
+
+  const recentInvoices = data?.items?.slice(0, 6) ?? []
 
   return (
     <motion.div variants={container} initial="hidden" animate="show">
@@ -64,14 +60,17 @@ export default function DashboardPage() {
 
       {/* KPIs */}
       <motion.div variants={item} className="grid grid-cols-4 gap-4 mb-8">
-        <KpiCard icon="trending_up" label="Facturado este mes" value={formatEuro(stats.totalAmount)} />
-        <KpiCard icon="description" label="Facturas emitidas" value={String(stats.totalIssued)} />
-        <KpiCard icon="schedule" label="Pendientes de envío" value={String(stats.pending)} />
-        <KpiCard icon="verified" label="Aceptadas por AEAT" value={String(stats.accepted)} />
+        <KpiCard icon="trending_up"  label="Facturado este mes"   value={formatEuro(stats.totalAmount)} />
+        <KpiCard icon="description"  label="Facturas emitidas"    value={String(stats.totalIssued)} />
+        <KpiCard icon="schedule"     label="Pendientes de envío"  value={String(stats.pending)} />
+        <KpiCard icon="verified"     label="Aceptadas por AEAT"   value={String(stats.accepted)} />
       </motion.div>
 
       {/* Recent invoices */}
-      <motion.div variants={item} className="bg-surface-container-lowest rounded-[32px] border border-outline-variant/5 shadow-[0_8px_40px_rgba(0,0,0,0.02)] overflow-hidden">
+      <motion.div
+        variants={item}
+        className="bg-surface-container-lowest rounded-[32px] border border-outline-variant/5 shadow-[0_8px_40px_rgba(0,0,0,0.02)] overflow-hidden"
+      >
         <div className="flex items-center justify-between px-8 pt-7 pb-5">
           <h2 className="text-[15px] font-bold text-on-surface tracking-tight">Últimas facturas</h2>
           <button
@@ -83,7 +82,7 @@ export default function DashboardPage() {
           </button>
         </div>
 
-        {!data?.items.length ? (
+        {!recentInvoices.length ? (
           <div className="flex flex-col items-center justify-center py-16 px-6 text-center">
             <div className="h-12 w-12 rounded-2xl bg-surface-container flex items-center justify-center mb-4">
               <Icon name="description" size={24} className="text-outline-variant" />
@@ -100,7 +99,6 @@ export default function DashboardPage() {
           </div>
         ) : (
           <div>
-            {/* Table header */}
             <div className="grid grid-cols-[auto_1fr_1fr_auto_auto] gap-4 px-8 py-3 border-b border-outline-variant/10">
               {['', 'Cliente', 'Número · Fecha', 'Estado', 'Total'].map((h) => (
                 <span key={h} className="text-[0.6875rem] font-semibold uppercase tracking-wider text-on-surface-variant">
@@ -108,9 +106,10 @@ export default function DashboardPage() {
                 </span>
               ))}
             </div>
-            {data.items.slice(0, 6).map((inv, i) => {
-              const initials = (inv.counterpartyName ?? '?').charAt(0).toUpperCase()
-              const cfg = statusConfig[inv.status]
+            {recentInvoices.map((inv, i) => {
+              const initials = (inv.customerName || '?').charAt(0).toUpperCase()
+              const cfg      = statusConfig[inv.status]
+              const fullNum  = `${inv.seriesCode}-${inv.invoiceNumber}`
               return (
                 <motion.div
                   key={inv.id}
@@ -123,8 +122,8 @@ export default function DashboardPage() {
                   <div className="h-8 w-8 rounded-full bg-primary-fixed flex items-center justify-center text-on-primary-fixed-variant text-xs font-bold flex-shrink-0">
                     {initials}
                   </div>
-                  <p className="text-[13.5px] font-medium text-on-surface truncate">{inv.counterpartyName}</p>
-                  <p className="text-[12px] text-on-surface-variant">{inv.fullNumber} · {formatDate(inv.issueDate)}</p>
+                  <p className="text-[13.5px] font-medium text-on-surface truncate">{inv.customerName}</p>
+                  <p className="text-[12px] text-on-surface-variant">{fullNum} · {formatDate(inv.issueDate)}</p>
                   <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold ${cfg.bg} ${cfg.text}`}>
                     {cfg.label}
                   </span>
@@ -140,18 +139,27 @@ export default function DashboardPage() {
 
       {/* Bento bottom section */}
       <motion.div variants={item} className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
-        {/* Fiscal forecast */}
         <div className="lg:col-span-2 bg-gradient-to-br from-primary-container to-primary p-8 rounded-[32px] text-white flex flex-col justify-between overflow-hidden relative">
           <div className="relative z-10">
             <h4 className="text-2xl font-bold mb-2">Previsión Fiscal</h4>
-            <p className="text-white/80 max-w-md text-sm">Tu próximo pago trimestral estimado de IVA es de <span className="text-white font-bold">4.230,12€</span>. Hemos reservado esta información en base a tus ingresos actuales.</p>
+            <p className="text-white/80 max-w-md text-sm">
+              Tu IVA estimado del trimestre en curso es de{' '}
+              <span className="text-white font-bold">
+                {formatEuro(stats.totalAmount * 0.21)}
+              </span>.
+              Basado en tu facturación actual.
+            </p>
           </div>
           <div className="relative z-10 mt-8">
-            <button className="bg-surface-container-lowest text-primary px-6 py-2.5 rounded-full font-bold text-sm">Ver desglose fiscal</button>
+            <button
+              onClick={() => navigate('/verifactu')}
+              className="bg-surface-container-lowest text-primary px-6 py-2.5 rounded-full font-bold text-sm"
+            >
+              Ver registro VeriFactu
+            </button>
           </div>
           <div className="absolute -right-10 -bottom-10 w-64 h-64 bg-white/10 rounded-full blur-3xl" />
         </div>
-        {/* Network status */}
         <div className="bg-surface-container-lowest p-8 rounded-[32px] border border-outline-variant/5 shadow-[0_8px_40px_rgba(0,0,0,0.02)]">
           <h4 className="text-lg font-bold mb-6 text-on-surface">Estado de la Red</h4>
           <div className="space-y-6">
@@ -165,9 +173,9 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between opacity-60">
               <div className="flex items-center gap-3">
                 <Icon name="sync" className="text-blue-500" />
-                <span className="text-sm font-medium text-on-surface">Conexión Bancaria</span>
+                <span className="text-sm font-medium text-on-surface">API Backend</span>
               </div>
-              <span className="text-[10px] text-on-surface-variant font-bold uppercase tracking-widest">Syncing</span>
+              <span className="text-[10px] text-on-surface-variant font-bold uppercase tracking-widest">Activo</span>
             </div>
           </div>
         </div>

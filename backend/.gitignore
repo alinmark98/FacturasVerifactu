@@ -1,0 +1,40 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
+*.swp
+
+## Secrets — NEVER commit these
+appsettings.Production.json
+appsettings.Staging.json
+secrets.json
+*.pfx
+*.p12
+*.pem
+*.key
+
+## User secrets
+**/Properties/launchSettings.json
+
+## Logs
+logs/
+*.log
+
+## Test results
+TestResults/
+coverage/
+
+## NuGet
+*.nupkg
+.packages/
+project.lock.json
+
+## Docker local override
+docker-compose.override.yml
+
+## OS
+.DS_Store
+Thumbs.db

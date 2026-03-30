@@ -1,0 +1,15 @@
+using Facturas.Domain.Entities;
+
+namespace Facturas.Application.Interfaces;
+
+public interface ICustomerRepository
+{
+    Task<Customer?> GetByIdAsync(Guid id, CancellationToken ct = default);
+
+    Task<IReadOnlyList<Customer>> GetByIssuerAsync(
+        Guid issuerId,
+        string? search    = null,
+        CancellationToken ct = default);
+
+    Task AddAsync(Customer customer, CancellationToken ct = default);
+}

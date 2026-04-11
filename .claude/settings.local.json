@@ -42,7 +42,29 @@
       "Bash(find /c/Users/alini/OneDrive/Escritorio/Facturas/frontend -name \"package.json\" -exec grep -E \"\\(jspdf|xlsx\\)\" {})",
       "Bash(find /c/Users/alini/OneDrive/Escritorio/Facturas -type f -name *.ts -o -name *.tsx -o -name *.js -o -name *.jsx)",
       "Bash(find /c/Users/alini/OneDrive/Escritorio/Facturas/backend -type f -name *Issuer*)",
-      "Bash(find /c/Users/alini/OneDrive/Escritorio/Facturas/backend -type f -name *Repository*)"
+      "Bash(find /c/Users/alini/OneDrive/Escritorio/Facturas/backend -type f -name *Repository*)",
+      "Bash(find C:UsersaliniOneDriveEscritorioFacturas -type f -name *.cs -o -name *.tsx -o -name *.ts -o -name *.json -o -name *.env -o -name docker-compose* -o -name Program.cs -o -name .github)",
+      "Bash(wc:*)",
+      "Bash(docker compose:*)",
+      "Bash(npm run:*)",
+      "Bash(xargs basename:*)",
+      "Bash(PGPASSWORD=1234 psql -h localhost -p 5432 -U postgres -d facturas_dev -c 'SELECT \"MigrationId\" FROM \"__EFMigrationsHistory\" ORDER BY \"MigrationId\";')",
+      "Bash(where pg_isready)",
+      "Bash(dotnet user-secrets:*)",
+      "Bash(curl -L -o \"C:/Users/alini/OneDrive/Escritorio/Facturas/backend/src/Facturas.Infrastructure/Resources/Facturaev3_2_2.xml\" \"https://www.facturae.gob.es/formato/Versiones/Facturaev3_2_2.xml\")",
+      "Bash(echo \"EXIT:$?\")",
+      "Bash(curl -L -o \"C:/Users/alini/OneDrive/Escritorio/Facturas/backend/src/Facturas.Infrastructure/Resources/Facturaev3_2_2.xml\" \"https://www.facturae.gob.es/formato/Versiones/Facturaev3_2_2.xsd\")",
+      "Bash(curl -L -s -o \"C:/Users/alini/OneDrive/Escritorio/Facturas/backend/src/Facturas.Infrastructure/Resources/Facturaev3_2_2.xml\" \"https://raw.githubusercontent.com/jfcoz/FacturaeLib/master/src/main/resources/facturae322.xsd\")",
+      "Bash(curl -L -s -w \"%{http_code}\" \"https://raw.githubusercontent.com/josemaria-toro/facturae/main/src/main/resources/Facturaev3_2_2.xsd\" -o /tmp/xsd_test1.xml)",
+      "Bash(curl -L -s -w \"%{http_code}\" \"https://raw.githubusercontent.com/claucece/facturae-php/master/Schema/Facturaev3_2_2.xsd\" -o /tmp/xsd_test2.xml)",
+      "Bash(curl -L -s -w \"%{http_code}\" \"https://raw.githubusercontent.com/atifaziz/Jayrock/master/src/Jayrock/JsonFunctions.cs\" -o /tmp/xsd_test_dummy.xml)",
+      "WebFetch(domain:www.facturae.gob.es)",
+      "Bash(curl:*)",
+      "Bash(git -C \"C:/Users/alini/OneDrive/Escritorio/Facturas\" ls-files --others --ignored --exclude-standard backend/src/Facturas.API/bin/)",
+      "Bash(git -C \"C:/Users/alini/OneDrive/Escritorio/Facturas\" ls-files .vs/ backend/src/Facturas.API/bin/ backend/src/Facturas.API/logs/)",
+      "Bash(git -C \"C:/Users/alini/OneDrive/Escritorio/Facturas\" ls-files backend/src/Facturas.API/logs/ .claude/ frontend/.env.development)",
+      "Bash(git -C \"C:/Users/alini/OneDrive/Escritorio/Facturas\" rm -r --cached .vs/ .claude/settings.local.json frontend/.env.development frontend/.env.local)",
+      "Bash(echo \"exit: $?\")"
     ]
   }
 }

@@ -40,13 +40,30 @@ public sealed class Invoice : BaseEntity
     public Guid? RectifiedInvoiceId { get; private set; }
     public string? RectificationReason { get; private set; }
 
+    /// <summary>
+    /// LEG-001: Método de rectificación — RD 1619/2012 Art. 15.
+    /// Obligatorio para facturas rectificativas (R1–R5).
+    /// Null para facturas no rectificativas.
+    /// </summary>
+    public RectificationMethod? RectificationMethod { get; private set; }
+
     // ── Status ────────────────────────────────────────────────────────────────
     public InvoiceStatus Status { get; private set; } = InvoiceStatus.Draft;
 
     // ── Additional data ───────────────────────────────────────────────────────
     public string? Notes { get; private set; }
 
-    // ── Retention (RD 1007/2023 Art. 3.6 — mínimo 4 años) ────────────────────
+    // ── Retention ─────────────────────────────────────────────────────────────
+    /// <summary>
+    /// LEG-002 FIX: RetainUntil is calculated from the END of the fiscal year in
+    /// which the invoice was issued + 6 years.
+    ///
+    /// CCom Art. 30 (6 years from fiscal year close) takes precedence over LGT
+    /// Art. 66 (4 years from tax period end). Both are satisfied by this calculation.
+    ///
+    /// Example: invoice issued 2024-03-15 → fiscal year ends 2024-12-31
+    ///          → RetainUntil = 2030-12-31 23:59:59 UTC
+    /// </summary>
     public DateTimeOffset RetainUntil { get; private set; }
 
     // ── Navigation ────────────────────────────────────────────────────────────
@@ -77,6 +94,7 @@ public sealed class Invoice : BaseEntity
         string? notes = null,
         Guid? rectifiedInvoiceId = null,
         string? rectificationReason = null,
+        RectificationMethod? rectificationMethod = null,
         Guid? id = null)
     {
         if (issuerId == Guid.Empty)
@@ -92,6 +110,16 @@ public sealed class Invoice : BaseEntity
         if (isRectifying && rectifiedInvoiceId is null)
             throw new DomainException("INVOICE_RECTIFIED_ID_REQUIRED",
                 "Rectifying invoices must reference the original invoice.");
+
+        // LEG-001: RectificationMethod is mandatory for rectifying invoices (RD 1619/2012 Art. 15).
+        if (isRectifying && rectificationMethod is null)
+            throw new DomainException("INVOICE_RECTIFICATION_METHOD_REQUIRED",
+                "Rectifying invoices (R1–R5) must specify the rectification method " +
+                "(Substitution or Differences) as required by RD 1619/2012 Art. 15.");
+
+        if (!isRectifying && rectificationMethod is not null)
+            throw new DomainException("INVOICE_RECTIFICATION_METHOD_NOT_ALLOWED",
+                "RectificationMethod can only be set on rectifying invoice types (R1–R5).");
 
         var lineList = lines.ToList();
         if (lineList.Count == 0)
@@ -112,7 +140,9 @@ public sealed class Invoice : BaseEntity
             Notes = notes?.Trim(),
             RectifiedInvoiceId = rectifiedInvoiceId,
             RectificationReason = rectificationReason?.Trim(),
-            RetainUntil = DateTimeOffset.UtcNow.AddYears(4)
+            RectificationMethod = rectificationMethod,
+            // LEG-002 FIX: calculate from end of fiscal year, not from DateTimeOffset.UtcNow.
+            RetainUntil = CalculateRetainUntil(issueDate)
         };
 
         foreach (var line in lineList)
@@ -167,7 +197,15 @@ public sealed class Invoice : BaseEntity
     private void RecalculateTotals()
     {
         TotalTaxableBase = _lines.Sum(l => l.TaxableBase);
-        TotalTaxAmount = _lines.Sum(l => l.TaxAmount);
-        TotalAmount = _lines.Sum(l => l.TotalAmount);
+        TotalTaxAmount   = _lines.Sum(l => l.TaxAmount);
+        TotalAmount      = _lines.Sum(l => l.TotalAmount);
     }
+
+    /// <summary>
+    /// LEG-002: Calculates the fiscal retention date from the end of the fiscal year.
+    /// CCom Art. 30 requires 6 years from the close of the accounting year (31-Dec).
+    /// LGT Art. 66 requires 4 years from the end of the tax period — satisfied by the above.
+    /// </summary>
+    private static DateTimeOffset CalculateRetainUntil(DateTimeOffset issueDate)
+        => new DateTimeOffset(issueDate.Year, 12, 31, 23, 59, 59, TimeSpan.Zero).AddYears(6);
 }

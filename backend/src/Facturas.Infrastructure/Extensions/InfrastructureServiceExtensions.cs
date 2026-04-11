@@ -41,6 +41,7 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<ICustomerRepository, CustomerRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<IQuoteRepository, QuoteRepository>();
+        services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
         // ── Domain services ───────────────────────────────────────────────────
@@ -50,6 +51,7 @@ public static class InfrastructureServiceExtensions
         services.AddSingleton<ICertificateStore, CertificateStore>();
         services.AddScoped<IFacturaeXmlService, FacturaeXmlService>();
         services.AddSingleton<IQrCodeService, QrCodeService>();
+        services.AddTransient<IEmailService, SmtpEmailService>();
         services.AddHostedService<RetentionComplianceService>();
 
         // AEATService is singleton because it owns cached HttpClient instances

@@ -343,17 +343,40 @@ public sealed class AEATService : IAEATService
         }
         else
         {
-            // Fallback para registros generados antes de la actualización
-            var base_ = decimal.TryParse(Field(c, "TotalTaxableBase"), out var bb) ? bb : 0m;
-            var tax   = decimal.TryParse(Field(c, "TotalTaxAmount"),   out var tt) ? tt : 0m;
-            var total = decimal.TryParse(Field(c, "TotalAmount"),       out var to) ? to : 0m;
-            // Estimar tipo: cuotaTotal / baseImponible * 100
-            var rate  = base_ > 0 ? Math.Round(tax / base_ * 100, 2) : 0m;
+            // Fallback para registros generados antes de la actualización.
+            // Se usan los totales del registro; el tipo impositivo se fija a 21%
+            // (tipo general IVA en España) ya que no puede determinarse con certeza.
+            // IMPORTANTE: estos registros deberían re-emitirse con VatGroups correcto.
+            var base_ = decimal.TryParse(Field(c, "TotalTaxableBase"),
+                System.Globalization.NumberStyles.Any,
+                System.Globalization.CultureInfo.InvariantCulture, out var bb) ? bb : 0m;
+            var tax   = decimal.TryParse(Field(c, "TotalTaxAmount"),
+                System.Globalization.NumberStyles.Any,
+                System.Globalization.CultureInfo.InvariantCulture, out var tt) ? tt : 0m;
+
+            // Inferir tipo: solo si la base es suficientemente grande para evitar
+            // errores de división. Redondear a múltiplo de 0.5% para evitar artefactos.
+            decimal rate = 0m;
+            if (base_ > 0.01m)
+            {
+                var rawRate = tax / base_ * 100m;
+                // Redondear al tipo IVA estándar más cercano (4, 10, 21)
+                rate = rawRate switch
+                {
+                    < 7m  => 4m,
+                    < 15m => 10m,
+                    _     => 21m
+                };
+            }
+
+            var rateStr  = rate.ToString("F2",  System.Globalization.CultureInfo.InvariantCulture);
+            var baseStr  = base_.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+            var taxStr   = tax.ToString("F2",   System.Globalization.CultureInfo.InvariantCulture);
 
             sb.AppendLine("                        <sum:DetalleIVA>");
-            sb.AppendLine($"                          <sum:TipoImpositivo>{FormatDecimal(rate.ToString())}</sum:TipoImpositivo>");
-            sb.AppendLine($"                          <sum:BaseImponible>{FormatDecimal(base_.ToString())}</sum:BaseImponible>");
-            sb.AppendLine($"                          <sum:CuotaRepercutida>{FormatDecimal(tax.ToString())}</sum:CuotaRepercutida>");
+            sb.AppendLine($"                          <sum:TipoImpositivo>{rateStr}</sum:TipoImpositivo>");
+            sb.AppendLine($"                          <sum:BaseImponible>{baseStr}</sum:BaseImponible>");
+            sb.AppendLine($"                          <sum:CuotaRepercutida>{taxStr}</sum:CuotaRepercutida>");
             sb.AppendLine("                        </sum:DetalleIVA>");
         }
 
@@ -380,7 +403,7 @@ public sealed class AEATService : IAEATService
                         <sum:RegistroAnterior>
                           <sum:IDEmisorFacturaAnterior>{prevNif}</sum:IDEmisorFacturaAnterior>
                           <sum:NumSerieFacturaAnterior>{prevNum}</sum:NumSerieFacturaAnterior>
-                          <sum:FechaExpedicionFacturaAnteriorDate>{prevDate}</sum:FechaExpedicionFacturaAnteriorDate>
+                          <sum:FechaExpedicionFacturaAnterior>{prevDate}</sum:FechaExpedicionFacturaAnterior>
                           <sum:Huella>{record.PreviousHash}</sum:Huella>
                         </sum:RegistroAnterior>
                       </sum:Encadenamiento>
@@ -486,7 +509,9 @@ public sealed class AEATService : IAEATService
                 ? Array.Empty<string>()
                 : new[] { desc ?? "Error desconocido de la AEAT" };
 
-            return new AEATSubmissionResult(success, csv, responseJson, errors);
+            // AEAT-002 FIX: Include Estado so the worker can distinguish
+            // between Accepted (Correcto) and AcceptedWithWarnings (AceptadoConErrores).
+            return new AEATSubmissionResult(success, csv, responseJson, errors, estado);
         }
         catch (XmlException)
         {

@@ -20,38 +20,17 @@ namespace Facturas.Domain.Entities;
 public sealed class InvoiceRecord : BaseEntity
 {
     // ── Identity ──────────────────────────────────────────────────────────────
-    /// <summary>
-    /// Denormalized for performance and correct per-issuer uniqueness enforcement
-    /// on (IssuerId, SequenceNumber). Never modified after creation.
-    /// </summary>
     public Guid IssuerId { get; private set; }
     public Guid InvoiceId { get; private set; }
     public RecordType RecordType { get; private set; }
 
-    /// <summary>
-    /// Monotonically increasing sequence number within the issuer's chain.
-    /// Gaps are not allowed; validated on creation.
-    /// </summary>
     public long SequenceNumber { get; private set; }
 
     // ── VeriFactu hash chain ──────────────────────────────────────────────────
-    /// <summary>
-    /// SHA-256 (uppercase hex) of the deterministic serialization of this record.
-    /// Algorithm follows RD 1007/2023 Annex I specification.
-    /// </summary>
     public string ContentHash { get; private set; } = default!;
-
-    /// <summary>
-    /// SHA-256 of the previous record in the issuer's chain.
-    /// Empty string for the very first record (no predecessor).
-    /// </summary>
     public string PreviousHash { get; private set; } = default!;
 
     // ── Fiscal snapshot ───────────────────────────────────────────────────────
-    /// <summary>
-    /// Full JSON snapshot of the invoice at the moment this record was created.
-    /// Stored as PostgreSQL jsonb. Provides self-contained auditability.
-    /// </summary>
     public string ContentJson { get; private set; } = default!;
 
     // ── AEAT submission lifecycle ─────────────────────────────────────────────
@@ -59,13 +38,14 @@ public sealed class InvoiceRecord : BaseEntity
     public DateTimeOffset? SubmittedAt { get; private set; }
     public DateTimeOffset? AcknowledgedAt { get; private set; }
 
-    /// <summary>AEAT response payload (SOAP response), stored as jsonb.</summary>
     public string? AEATResponseJson { get; private set; }
-
-    /// <summary>AEAT-assigned CSV (Código Seguro de Verificación) when accepted.</summary>
     public string? AEATCsv { get; private set; }
 
-    // ── Retention (RD 1007/2023 Art. 3.6 — mínimo 4 años) ────────────────────
+    // ── Retention ─────────────────────────────────────────────────────────────
+    /// <summary>
+    /// LEG-002 FIX: Calculated from the end of the fiscal year of the original
+    /// invoice's issue date + 6 years (CCom Art. 30).
+    /// </summary>
     public DateTimeOffset RetainUntil { get; private set; }
 
     // ── Audit ─────────────────────────────────────────────────────────────────
@@ -76,6 +56,11 @@ public sealed class InvoiceRecord : BaseEntity
 
     private InvoiceRecord() { }
 
+    /// <param name="invoiceIssueDate">
+    /// The issue date of the invoice this record belongs to.
+    /// Used to calculate RetainUntil correctly from the end of the fiscal year.
+    /// Optional for backwards compatibility — falls back to DateTimeOffset.UtcNow.AddYears(6).
+    /// </param>
     public static InvoiceRecord Create(
         Guid issuerId,
         Guid invoiceId,
@@ -84,7 +69,8 @@ public sealed class InvoiceRecord : BaseEntity
         string contentHash,
         string previousHash,
         string contentJson,
-        string createdByUserId)
+        string createdByUserId,
+        DateTimeOffset? invoiceIssueDate = null)
     {
         if (issuerId == Guid.Empty)
             throw new DomainException("RECORD_ISSUERID_REQUIRED", "IssuerId is required.");
@@ -100,23 +86,21 @@ public sealed class InvoiceRecord : BaseEntity
 
         return new InvoiceRecord
         {
-            IssuerId = issuerId,
-            InvoiceId = invoiceId,
-            RecordType = recordType,
-            SequenceNumber = sequenceNumber,
-            ContentHash = contentHash,
-            PreviousHash = previousHash,
-            ContentJson = contentJson,
-            CreatedByUserId = createdByUserId,
-            // 6 años: LGT Art.66 exige 4 años fiscales; LSC Art.30 exige 6 años contables.
-            // Se usa el plazo más largo para cumplir ambas normas.
-            RetainUntil = DateTimeOffset.UtcNow.AddYears(6)
+            IssuerId         = issuerId,
+            InvoiceId        = invoiceId,
+            RecordType       = recordType,
+            SequenceNumber   = sequenceNumber,
+            ContentHash      = contentHash,
+            PreviousHash     = previousHash,
+            ContentJson      = contentJson,
+            CreatedByUserId  = createdByUserId,
+            RetainUntil      = invoiceIssueDate.HasValue
+                                   ? CalculateRetainUntil(invoiceIssueDate.Value)
+                                   : DateTimeOffset.UtcNow.AddYears(6)
         };
     }
 
     // ── AEAT submission state machine ─────────────────────────────────────────
-    // NOTE: These setters mutate the AEAT tracking columns only (not the fiscal payload).
-    // The core fiscal data (ContentHash, ContentJson, PreviousHash) is immutable.
 
     public void MarkSubmitted(DateTimeOffset submittedAt)
     {
@@ -125,7 +109,7 @@ public sealed class InvoiceRecord : BaseEntity
                 $"Record must be in Pending state to be submitted (current: {SubmissionState}).");
 
         SubmissionState = SubmissionState.Submitted;
-        SubmittedAt = submittedAt;
+        SubmittedAt     = submittedAt;
     }
 
     public void MarkAccepted(string csv, string aeatResponseJson, DateTimeOffset acknowledgedAt)
@@ -134,10 +118,10 @@ public sealed class InvoiceRecord : BaseEntity
             throw new DomainException("RECORD_INVALID_STATE",
                 $"Record must be in Submitted state to be accepted (current: {SubmissionState}).");
 
-        SubmissionState = SubmissionState.Accepted;
-        AEATCsv = csv;
+        SubmissionState  = SubmissionState.Accepted;
+        AEATCsv          = csv;
         AEATResponseJson = aeatResponseJson;
-        AcknowledgedAt = acknowledgedAt;
+        AcknowledgedAt   = acknowledgedAt;
     }
 
     public void MarkAcceptedWithWarnings(string csv, string aeatResponseJson, DateTimeOffset acknowledgedAt)
@@ -146,10 +130,10 @@ public sealed class InvoiceRecord : BaseEntity
             throw new DomainException("RECORD_INVALID_STATE",
                 $"Record must be in Submitted state (current: {SubmissionState}).");
 
-        SubmissionState = SubmissionState.AcceptedWithWarnings;
-        AEATCsv = csv;
+        SubmissionState  = SubmissionState.AcceptedWithWarnings;
+        AEATCsv          = csv;
         AEATResponseJson = aeatResponseJson;
-        AcknowledgedAt = acknowledgedAt;
+        AcknowledgedAt   = acknowledgedAt;
     }
 
     public void MarkRejected(string aeatResponseJson, DateTimeOffset acknowledgedAt)
@@ -158,14 +142,28 @@ public sealed class InvoiceRecord : BaseEntity
             throw new DomainException("RECORD_INVALID_STATE",
                 $"Record must be in Submitted state (current: {SubmissionState}).");
 
-        SubmissionState = SubmissionState.Rejected;
+        SubmissionState  = SubmissionState.Rejected;
         AEATResponseJson = aeatResponseJson;
-        AcknowledgedAt = acknowledgedAt;
+        AcknowledgedAt   = acknowledgedAt;
     }
 
     public void MarkError(string errorJson)
     {
-        SubmissionState = SubmissionState.Error;
+        if (SubmissionState != SubmissionState.Pending &&
+            SubmissionState != SubmissionState.Submitted)
+            throw new DomainException("RECORD_INVALID_STATE",
+                $"Cannot mark as Error from state '{SubmissionState}'. Only Pending or Submitted allowed.");
+
+        SubmissionState  = SubmissionState.Error;
         AEATResponseJson = errorJson;
     }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// LEG-002 FIX: CCom Art. 30 requires retention for 6 years from the close
+    /// of the accounting year (31-Dec) in which the invoice was issued.
+    /// </summary>
+    private static DateTimeOffset CalculateRetainUntil(DateTimeOffset issueDate)
+        => new DateTimeOffset(issueDate.Year, 12, 31, 23, 59, 59, TimeSpan.Zero).AddYears(6);
 }

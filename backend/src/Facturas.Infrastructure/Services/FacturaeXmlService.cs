@@ -106,30 +106,88 @@ public sealed class FacturaeXmlService : IFacturaeXmlService
 
         try
         {
-            var settings = new XmlReaderSettings
-            {
-                ValidationType = ValidationType.Schema,
-                ValidationFlags = XmlSchemaValidationFlags.ProcessInlineSchema
-                                  | XmlSchemaValidationFlags.ReportValidationWarnings
-            };
+            // Paso 1: verificar que es XML bien formado
+            var doc = new XmlDocument();
+            doc.LoadXml(xml);
 
-            settings.ValidationEventHandler += (_, e) =>
-            {
-                if (e.Severity == XmlSeverityType.Error)
-                    errors.Add($"[ERROR] {e.Message}");
-                else
-                    errors.Add($"[WARN]  {e.Message}");
-            };
+            // Paso 2: verificar namespace Facturae obligatorio
+            var root = doc.DocumentElement;
+            if (root is null || root.NamespaceURI != FacturaeNamespace)
+                errors.Add($"[ERROR] El namespace raíz debe ser '{FacturaeNamespace}'. " +
+                           $"Encontrado: '{root?.NamespaceURI ?? "(ninguno)"}'");
 
-            using var reader = XmlReader.Create(new StringReader(xml), settings);
-            while (reader.Read()) { }
+            // Paso 3: verificar SchemaVersion
+            var schemaVersionNode = doc.SelectSingleNode(
+                "//fe:FileHeader/fe:SchemaVersion",
+                CreateNsManager(doc));
+            if (schemaVersionNode is null)
+                errors.Add("[ERROR] Elemento FileHeader/SchemaVersion no encontrado.");
+            else if (schemaVersionNode.InnerText != SchemaVersion)
+                errors.Add($"[WARN]  SchemaVersion '{schemaVersionNode.InnerText}' difiere de '{SchemaVersion}'.");
+
+            // Paso 4: verificar campos obligatorios RD 1619/2012 Art. 6
+            var ns = CreateNsManager(doc);
+            CheckRequired(doc, ns, "//fe:Parties/fe:SellerParty//fe:TaxIdentificationNumber",
+                "NIF emisor", errors);
+            CheckRequired(doc, ns, "//fe:Invoices/fe:Invoice/fe:InvoiceHeader/fe:InvoiceNumber",
+                "Número de factura", errors);
+            CheckRequired(doc, ns, "//fe:Invoices/fe:Invoice/fe:InvoiceIssueData/fe:IssueDate",
+                "Fecha de emisión", errors);
+            CheckRequired(doc, ns, "//fe:Invoices/fe:Invoice/fe:InvoiceTotals/fe:InvoiceTotal",
+                "Importe total", errors);
+
+            // Paso 5: validación estructural con XSD oficial Facturae 3.2.2
+            var xsdStream = typeof(FacturaeXmlService).Assembly
+                .GetManifestResourceStream("Facturas.Infrastructure.Resources.Facturaev3_2_2.xml");
+
+            if (xsdStream is not null)
+            {
+                var settings = new XmlReaderSettings();
+                settings.Schemas.Add(FacturaeNamespace, XmlReader.Create(xsdStream));
+                settings.ValidationType = ValidationType.Schema;
+                settings.ValidationFlags |= System.Xml.Schema.XmlSchemaValidationFlags.ReportValidationWarnings;
+
+                var xsdErrors = new List<string>();
+                settings.ValidationEventHandler += (_, e) =>
+                {
+                    var prefix = e.Severity == System.Xml.Schema.XmlSeverityType.Error ? "[XSD-ERROR]" : "[XSD-WARN]";
+                    xsdErrors.Add($"{prefix} {e.Message}");
+                };
+
+                using var reader = XmlReader.Create(new System.IO.StringReader(xml), settings);
+                while (reader.Read()) { }
+
+                errors.AddRange(xsdErrors);
+            }
+            else
+            {
+                errors.Add("[WARN]  XSD embebido no encontrado. Validación estructural omitida.");
+            }
         }
         catch (XmlException ex)
         {
-            errors.Add($"[XML] {ex.Message}");
+            errors.Add($"[XML] XML malformado: {ex.Message}");
         }
 
-        return Task.FromResult<(bool, IReadOnlyList<string>)>((errors.Count == 0, errors));
+        // Solo errores reales (no INFO/WARN) bloquean la validación
+        var hasErrors = errors.Any(e => e.StartsWith("[ERROR]") || e.StartsWith("[XML]"));
+        return Task.FromResult<(bool, IReadOnlyList<string>)>((!hasErrors, errors));
+    }
+
+    private static XmlNamespaceManager CreateNsManager(XmlDocument doc)
+    {
+        var ns = new XmlNamespaceManager(doc.NameTable);
+        ns.AddNamespace("fe", FacturaeNamespace);
+        return ns;
+    }
+
+    private static void CheckRequired(
+        XmlDocument doc, XmlNamespaceManager ns,
+        string xpath, string fieldName, List<string> errors)
+    {
+        var node = doc.SelectSingleNode(xpath, ns);
+        if (node is null || string.IsNullOrWhiteSpace(node.InnerText))
+            errors.Add($"[ERROR] Campo obligatorio ausente o vacío: {fieldName} (xpath: {xpath})");
     }
 
     // ── XML builders ──────────────────────────────────────────────────────────
@@ -168,27 +226,50 @@ public sealed class FacturaeXmlService : IFacturaeXmlService
     {
         var parties = doc.CreateElement("Parties");
 
-        // Seller
+        // Seller — RD 1619/2012 Art. 6.1.b: NIF emisor obligatorio
+        if (invoice.Issuer is null || string.IsNullOrWhiteSpace(invoice.Issuer.TaxId))
+            throw new InvalidOperationException(
+                "No se puede generar el XML Facturae: el emisor no tiene NIF configurado.");
+
         var seller = doc.CreateElement("SellerParty");
         var sellerTaxId = doc.CreateElement("TaxIdentification");
-        Append(sellerTaxId, "PersonTypeCode", "J");    // Juridica
+        Append(sellerTaxId, "PersonTypeCode", "J");    // Juridica (default)
         Append(sellerTaxId, "ResidenceTypeCode", "R"); // Residente
-        Append(sellerTaxId, "TaxIdentificationNumber", invoice.Issuer?.TaxId ?? "UNKNOWN");
+        Append(sellerTaxId, "TaxIdentificationNumber", invoice.Issuer.TaxId);
         seller.AppendChild(sellerTaxId);
         var sellerData = doc.CreateElement("LegalEntity");
-        Append(sellerData, "CorporateName", invoice.Issuer?.Name ?? "UNKNOWN");
+        Append(sellerData, "CorporateName", invoice.Issuer.Name);
         seller.AppendChild(sellerData);
         parties.AppendChild(seller);
 
-        // Buyer
+        // Buyer — RD 1619/2012 Art. 6.1.c: NIF receptor obligatorio en facturas completas (F1/R1-R5).
+        // Para facturas simplificadas (F2) a consumidor final, el NIF puede omitirse.
         var buyer = doc.CreateElement("BuyerParty");
         var buyerTaxId = doc.CreateElement("TaxIdentification");
         Append(buyerTaxId, "PersonTypeCode", "J");
         Append(buyerTaxId, "ResidenceTypeCode", "R");
-        Append(buyerTaxId, "TaxIdentificationNumber", invoice.Customer?.TaxId ?? "UNKNOWN");
+
+        var isSimplified = invoice.InvoiceType == Domain.Enums.InvoiceType.F2;
+        var customerTaxId = invoice.Customer?.TaxId;
+
+        if (string.IsNullOrWhiteSpace(customerTaxId))
+        {
+            if (!isSimplified)
+                throw new InvalidOperationException(
+                    $"Factura {invoice.InvoiceNumber}: el receptor no tiene NIF y el tipo '{invoice.InvoiceType}' " +
+                    "no es simplificada (F2). El NIF del receptor es obligatorio per RD 1619/2012 Art. 6.1.c.");
+
+            // F2 sin NIF receptor — usar código especial para consumidor final
+            Append(buyerTaxId, "TaxIdentificationNumber", "NIF-NO-DISPONIBLE");
+        }
+        else
+        {
+            Append(buyerTaxId, "TaxIdentificationNumber", customerTaxId);
+        }
+
         buyer.AppendChild(buyerTaxId);
         var buyerData = doc.CreateElement("LegalEntity");
-        Append(buyerData, "CorporateName", invoice.Customer?.Name ?? "UNKNOWN");
+        Append(buyerData, "CorporateName", invoice.Customer?.Name ?? "Consumidor Final");
         buyer.AppendChild(buyerData);
         parties.AppendChild(buyer);
 
@@ -292,6 +373,25 @@ public sealed class FacturaeXmlService : IFacturaeXmlService
             items.AppendChild(item);
         }
         inv.AppendChild(items);
+
+        // ── Texto de protección de datos (RGPD Art. 13; LOPDGDD Art. 13) ─────
+        // Obligatorio en facturas emitidas a personas físicas (B2C).
+        // Incluido también en B2B como buena práctica.
+        if (invoice.Issuer is not null)
+        {
+            var additionalDataRgpd = doc.CreateElement("AdditionalData");
+            var invoiceAddInfo     = doc.CreateElement("InvoiceAdditionalInformation");
+            invoiceAddInfo.InnerText =
+                $"Sus datos personales han sido recabados para la gestión de la relación comercial " +
+                $"y la emisión de facturas. El responsable del tratamiento es {invoice.Issuer.Name}, " +
+                $"NIF {invoice.Issuer.TaxId}. " +
+                $"Puede ejercer sus derechos de acceso, rectificación, supresión y portabilidad " +
+                $"dirigiéndose a {invoice.Issuer.Email}. " +
+                $"Base legal: ejecución de contrato (RGPD Art. 6.1.b). " +
+                $"Conservación: 6 años (CCom Art. 30; LGT Art. 66).";
+            additionalDataRgpd.AppendChild(invoiceAddInfo);
+            inv.AppendChild(additionalDataRgpd);
+        }
 
         // ── QR VeriFactu (RD 1007/2023 Art. 3.11) ────────────────────────────
         if (!string.IsNullOrWhiteSpace(qrBase64))

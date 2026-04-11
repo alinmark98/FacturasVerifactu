@@ -21,6 +21,11 @@ public sealed class InvoiceSeriesRepository : IInvoiceSeriesRepository
     // Users cannot create a series with this name (validated in the handler).
     private const string VeriFactuSeriesCode = "__VFT__";
 
+    // Namespace for VeriFactu advisory locks to avoid collision with any other
+    // advisory lock usage elsewhere in the application.
+    // Encodes "VERIFACT" in ASCII: V=0x56 E=0x45 R=0x52 I=0x49 F=0x46 A=0x41 C=0x43 T=0x54
+    private const long VeriFactuLockNamespace = 0x5645524946414354L;
+
     private readonly FacturasDbContext _db;
 
     public InvoiceSeriesRepository(FacturasDbContext db) => _db = db;
@@ -32,15 +37,10 @@ public sealed class InvoiceSeriesRepository : IInvoiceSeriesRepository
         return InvoiceSeries.FormatNumber(n);
     }
 
-    public Task<long> AcquireNextVeriFactuSequenceAsync(
-        Guid issuerId, CancellationToken ct = default)
-        => AcquireVeriFactuAsync(issuerId, ct);
-
-    // ── VeriFactu sequence UPSERT ─────────────────────────────────────────────
-    // Seeds from MAX(invoice_records.sequence_number) on first insert so that
-    // a fresh invoice_series row never duplicates an already-existing ledger entry.
-
-    private async Task<long> AcquireVeriFactuAsync(Guid issuerId, CancellationToken ct)
+    /// <inheritdoc/>
+    public async Task<(long SequenceNumber, string PreviousHash, string? PreviousContentJson)>
+        AcquireNextVeriFactuSequenceWithPreviousHashAsync(
+            Guid issuerId, CancellationToken ct = default)
     {
         var conn = (NpgsqlConnection)_db.Database.GetDbConnection();
         if (conn.State != System.Data.ConnectionState.Open)
@@ -48,7 +48,52 @@ public sealed class InvoiceSeriesRepository : IInvoiceSeriesRepository
 
         var dbTx = (NpgsqlTransaction?)_db.Database.CurrentTransaction?.GetDbTransaction();
 
-        await using var cmd = new NpgsqlCommand("""
+        // Derive a stable int64 advisory lock key from the issuer GUID.
+        // XOR of the two 8-byte halves, then XOR with the VeriFactu namespace constant.
+        // This produces a unique lock key per issuer with negligible collision probability.
+        var guidBytes   = issuerId.ToByteArray();
+        var lo          = BitConverter.ToInt64(guidBytes, 0);
+        var hi          = BitConverter.ToInt64(guidBytes, 8);
+        var lockKey     = (lo ^ hi) ^ VeriFactuLockNamespace;
+
+        // Step 1 — Acquire exclusive transaction-level advisory lock per issuer.
+        // Any concurrent transaction attempting the same lock for this issuer BLOCKS
+        // here until we commit or rollback. This serializes the entire
+        // (read previousHash → increment sequence) operation, preventing the race
+        // condition where two transactions each see the same previousHash and then
+        // both write records referencing it.
+        await using (var lockCmd = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(@k)", conn, dbTx))
+        {
+            lockCmd.Parameters.AddWithValue("k", lockKey);
+            await lockCmd.ExecuteNonQueryAsync(ct);
+        }
+
+        // Step 2 — Read the previous record's ContentHash and ContentJson.
+        // This read is now safe: no other transaction can insert a new record
+        // for this issuer while we hold the advisory lock above.
+        string  previousHash        = string.Empty;
+        string? previousContentJson = null;
+
+        await using (var prevCmd = new NpgsqlCommand("""
+            SELECT content_hash, content_json
+            FROM   public.invoice_records
+            WHERE  issuer_id = @issuerId
+            ORDER  BY sequence_number DESC
+            LIMIT  1
+            """, conn, dbTx))
+        {
+            prevCmd.Parameters.AddWithValue("issuerId", issuerId);
+            await using var reader = await prevCmd.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct))
+            {
+                previousHash        = reader.GetString(0);
+                previousContentJson = reader.GetString(1);
+            }
+        }
+
+        // Step 3 — Atomically increment the VeriFactu sequence counter.
+        await using var seqCmd = new NpgsqlCommand("""
             INSERT INTO public.invoice_series (id, issuer_id, series_code, last_number, created_at)
             VALUES (
                 gen_random_uuid(),
@@ -67,11 +112,23 @@ public sealed class InvoiceSeriesRepository : IInvoiceSeriesRepository
             RETURNING last_number
             """, conn, dbTx);
 
-        cmd.Parameters.AddWithValue("issuerId",   issuerId);
-        cmd.Parameters.AddWithValue("seriesCode", VeriFactuSeriesCode);
+        seqCmd.Parameters.AddWithValue("issuerId",   issuerId);
+        seqCmd.Parameters.AddWithValue("seriesCode", VeriFactuSeriesCode);
 
-        var scalar = await cmd.ExecuteScalarAsync(ct);
-        return Convert.ToInt64(scalar);
+        var scalar         = await seqCmd.ExecuteScalarAsync(ct);
+        var sequenceNumber = Convert.ToInt64(scalar);
+
+        return (sequenceNumber, previousHash, previousContentJson);
+    }
+
+    // ── VeriFactu sequence UPSERT (legacy — kept for any direct callers) ──────
+    // Seeds from MAX(invoice_records.sequence_number) on first insert so that
+    // a fresh invoice_series row never duplicates an already-existing ledger entry.
+
+    private async Task<long> AcquireVeriFactuAsync(Guid issuerId, CancellationToken ct)
+    {
+        var (seq, _, _) = await AcquireNextVeriFactuSequenceWithPreviousHashAsync(issuerId, ct);
+        return seq;
     }
 
     // ── Invoice-number series UPSERT ──────────────────────────────────────────

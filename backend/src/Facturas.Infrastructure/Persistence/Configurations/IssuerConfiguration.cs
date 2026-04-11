@@ -77,6 +77,14 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
             .HasColumnName("refresh_token_expires_at")
             .HasColumnType("timestamptz");
 
+        builder.Property(x => x.PasswordResetTokenHash)
+            .HasColumnName("password_reset_token_hash")
+            .HasMaxLength(64); // SHA-256 hex = 64 chars
+
+        builder.Property(x => x.PasswordResetTokenExpiresAt)
+            .HasColumnName("password_reset_token_expires_at")
+            .HasColumnType("timestamptz");
+
         builder.Property(x => x.CertificateThumbprint)
             .HasColumnName("certificate_thumbprint")
             .HasMaxLength(200);
@@ -97,6 +105,11 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
             .HasColumnName("is_active")
             .IsRequired()
             .HasDefaultValue(true);
+
+        builder.Property(x => x.IsSuperAdmin)
+            .HasColumnName("is_super_admin")
+            .IsRequired()
+            .HasDefaultValue(false);
 
         builder.Property(x => x.CreatedAt)
             .HasColumnName("created_at")

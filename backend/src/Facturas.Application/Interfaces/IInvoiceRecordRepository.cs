@@ -13,6 +13,12 @@ public interface IInvoiceRecordRepository
     // GetNextSequenceNumberAsync removed: sequence numbers are now acquired atomically
     // via IInvoiceSeriesRepository.AcquireNextVeriFactuSequenceAsync.
     Task<IReadOnlyList<InvoiceRecord>> GetByInvoiceIdAsync(Guid invoiceId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Carga registros de múltiples facturas en una única consulta SQL (evita N+1).
+    /// </summary>
+    Task<IReadOnlyList<InvoiceRecord>> GetByInvoiceIdsAsync(IEnumerable<Guid> invoiceIds, CancellationToken ct = default);
+
     Task<IReadOnlyList<InvoiceRecord>> GetPendingSubmissionsAsync(CancellationToken ct = default);
     Task AddAsync(InvoiceRecord record, CancellationToken ct = default);
 }

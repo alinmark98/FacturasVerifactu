@@ -20,4 +20,17 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Visual Studio — IDE state/cache (root level; backend subtree covered by backend/.gitignore)
+.vs/
+
+# Claude Code — local session settings
+.claude/
+
+# Environment files — secrets and machine-specific URLs
 .env
+.env.*
+!.env.example
+
+# ASP.NET Core — never commit environment-specific secrets
+appsettings.*.local.json

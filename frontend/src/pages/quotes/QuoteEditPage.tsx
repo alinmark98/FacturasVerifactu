@@ -8,6 +8,7 @@ import { Trash2 } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import { Input } from '../../components/ui/Input'
 import { CounterpartySelector } from '../../components/counterparties/CounterpartySelector'
+import { ProductCombobox } from '../../components/products/ProductCombobox'
 import { useQuote, useUpdateQuote } from '../../hooks/useQuotes'
 import { formatEuro } from '../../utils/formatters'
 
@@ -45,7 +46,7 @@ export default function QuoteEditPage() {
 
   const { data: quote, isLoading } = useQuote(id!)
 
-  const { register, control, handleSubmit, watch, reset, formState: { errors } } =
+  const { register, control, handleSubmit, watch, reset, setValue, formState: { errors } } =
     useForm<FormValues>({ resolver: zodResolver(schema) })
 
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
@@ -242,10 +243,22 @@ export default function QuoteEditPage() {
                 transition={{ duration: 0.15 }}
                 className="grid grid-cols-[1fr_72px_96px_64px_32px] gap-2 items-start mb-2"
               >
-                <Input
-                  placeholder="Descripción del servicio"
-                  error={errors.lines?.[index]?.description?.message}
-                  {...register(`lines.${index}.description`)}
+                <Controller
+                  name={`lines.${index}.description`}
+                  control={control}
+                  render={({ field }) => (
+                    <ProductCombobox
+                      value={field.value}
+                      onChange={field.onChange}
+                      onProductSelect={(p) => {
+                        setValue(`lines.${index}.description`, p.description ?? p.name)
+                        setValue(`lines.${index}.unitPrice`,   p.unitPrice)
+                        setValue(`lines.${index}.vatRate`,     p.taxRate)
+                        setValue(`lines.${index}.discountRate`, p.discountRate)
+                      }}
+                      error={errors.lines?.[index]?.description?.message}
+                    />
+                  )}
                 />
                 <Input type="number" step="0.01" min="0" placeholder="1" {...register(`lines.${index}.quantity`)} />
                 <Input type="number" step="0.01" min="0" placeholder="0,00" suffix="€" {...register(`lines.${index}.unitPrice`)} />

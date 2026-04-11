@@ -81,4 +81,20 @@ export const invoicesApi = {
     const { data } = await apiClient.get('/invoices/ledger', { params })
     return data
   },
+
+  // Returns the VeriFactu QR as a base64 PNG string, or null if not available
+  // (draft invoices have no VeriFactu hash yet).
+  getQrBase64: async (id: string): Promise<string | null> => {
+    try {
+      const { data } = await apiClient.get(`/invoices/${id}/qr`, {
+        responseType: 'arraybuffer',
+      })
+      const bytes = new Uint8Array(data as ArrayBuffer)
+      let binary = ''
+      bytes.forEach((b) => { binary += String.fromCharCode(b) })
+      return `data:image/png;base64,${btoa(binary)}`
+    } catch {
+      return null
+    }
+  },
 }

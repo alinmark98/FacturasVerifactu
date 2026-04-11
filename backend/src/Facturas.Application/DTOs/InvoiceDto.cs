@@ -52,7 +52,8 @@ public record InvoiceListDto(
     string         CurrencyCode,
     DateTimeOffset CreatedAt,
     string         CustomerName,
-    string         CustomerTaxId);
+    string         CustomerTaxId,
+    Guid?          RectifiedInvoiceId);
 
 // Paginated response for the invoice list endpoint
 public record PaginatedInvoicesDto(

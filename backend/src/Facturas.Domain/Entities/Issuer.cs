@@ -49,8 +49,23 @@ public sealed class Issuer : BaseEntity
     /// <summary>Base64-encoded company logo (PNG/JPEG). Used in quotes PDF export.</summary>
     public string? LogoBase64 { get; private set; }
 
+    // ── Password reset ────────────────────────────────────────────────────────
+    /// <summary>SHA-256 hex hash of the one-time password-reset token. Never store the raw token.</summary>
+    public string? PasswordResetTokenHash { get; private set; }
+
+    /// <summary>UTC expiry of the current password-reset token. Null when no token is active.</summary>
+    public DateTimeOffset? PasswordResetTokenExpiresAt { get; private set; }
+
     // ── State ─────────────────────────────────────────────────────────────────
     public bool IsActive { get; private set; } = true;
+
+    /// <summary>
+    /// Platform-level super-admin flag. Only set via direct DB seed — never via the
+    /// public registration flow. SuperAdmins receive a "SuperAdmin" JWT role claim
+    /// and have cross-tenant read access + account management capabilities.
+    /// SECURITY: This flag is intentionally not settable via any API endpoint.
+    /// </summary>
+    public bool IsSuperAdmin { get; private set; } = false;
 
     // ── Navigation ────────────────────────────────────────────────────────────
     public IReadOnlyCollection<Invoice> Invoices => _invoices.AsReadOnly();
@@ -173,6 +188,37 @@ public sealed class Issuer : BaseEntity
             throw new DomainException("PASSWORD_HASH_REQUIRED", "Password hash is required.");
         PasswordHash = passwordHash;
     }
+
+    // ── Password reset token ──────────────────────────────────────────────────
+
+    /// <summary>
+    /// Stores a hashed one-time reset token valid for a limited window.
+    /// SECURITY: Always pass the SHA-256 hash — never the raw token.
+    /// </summary>
+    public void SetPasswordResetToken(string tokenHash, DateTimeOffset expiresAt)
+    {
+        if (string.IsNullOrWhiteSpace(tokenHash))
+            throw new DomainException("RESET_TOKEN_REQUIRED", "Token hash is required.");
+        PasswordResetTokenHash      = tokenHash;
+        PasswordResetTokenExpiresAt = expiresAt;
+    }
+
+    /// <summary>Invalidates any active password-reset token.</summary>
+    public void ClearPasswordResetToken()
+    {
+        PasswordResetTokenHash      = null;
+        PasswordResetTokenExpiresAt = null;
+    }
+
+    /// <summary>
+    /// Returns true only when the stored hash matches AND the token has not expired.
+    /// Uses direct string comparison — the hash is already a fixed-length hex string,
+    /// so timing-safe equality is not strictly required, but consider it equivalent.
+    /// </summary>
+    public bool IsPasswordResetTokenValid(string tokenHash)
+        => PasswordResetTokenHash is not null
+        && PasswordResetTokenExpiresAt > DateTimeOffset.UtcNow
+        && PasswordResetTokenHash == tokenHash;
 
     public void Deactivate() => IsActive = false;
     public void Activate() => IsActive = true;

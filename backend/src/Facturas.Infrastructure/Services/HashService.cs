@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Facturas.Application.Interfaces;
 using Facturas.Domain.Entities;
 
@@ -37,14 +38,14 @@ public sealed class HashService : IHashService
         DateTimeOffset generationTimestamp)
     {
         // Deterministic decimal formatting: 2 decimal places, dot separator, no thousands sep.
-        var cuotaTotal = FormatDecimal(totalTaxAmount);
+        var cuotaTotal  = FormatDecimal(totalTaxAmount);
         var importeTotal = FormatDecimal(totalAmount);
 
         // Timestamp uses Spain's timezone offset (CET/CEST).
         // The spec requires the local time with timezone suffix.
-        var spainTime = ConvertToSpainTime(generationTimestamp);
+        var spainTime  = ConvertToSpainTime(generationTimestamp);
         var timestampStr = spainTime.ToString(TimestampFormat);
-        var offsetStr = FormatOffset(spainTime.Offset);
+        var offsetStr  = FormatOffset(spainTime.Offset);
 
         // RD 1007/2023 Anexo I §2.2 — formato obligatorio KEY=VALUE&KEY=VALUE&...
         var content = string.Concat(
@@ -63,10 +64,11 @@ public sealed class HashService : IHashService
     public string ComputeSha256(string input)
     {
         var bytes = Encoding.UTF8.GetBytes(input);
-        var hash = SHA256.HashData(bytes);
+        var hash  = SHA256.HashData(bytes);
         return Convert.ToHexString(hash); // Returns uppercase hex (e.g. "A3F2...")
     }
 
+    /// <inheritdoc/>
     public bool VerifyChain(IReadOnlyList<InvoiceRecord> records)
     {
         if (records.Count == 0) return true;
@@ -78,14 +80,76 @@ public sealed class HashService : IHashService
             var record = sorted[i];
             var expectedPreviousHash = i == 0 ? string.Empty : sorted[i - 1].ContentHash;
 
+            // Check 1: chain linkage — PreviousHash must point to the preceding record.
             if (record.PreviousHash != expectedPreviousHash)
+                return false;
+
+            // Check 2: content integrity — recompute ContentHash from ContentJson fields
+            // and verify it matches the stored ContentHash.
+            // VF-001 FIX: without this check, a tampered ContentJson with an unchanged
+            // ContentHash would pass chain verification, defeating VeriFactu's tamper-evidence.
+            if (!VerifyRecordContentHash(record))
                 return false;
         }
 
         return true;
     }
 
+    /// <inheritdoc/>
+    public bool VerifyRecordContentHash(InvoiceRecord record)
+    {
+        try
+        {
+            var c = JsonSerializer.Deserialize<JsonElement>(record.ContentJson);
+
+            var issuerTaxId   = GetStringField(c, "IssuerTaxId");
+            var invoiceNumber = GetStringField(c, "InvoiceNumber");
+            var invoiceType   = GetStringField(c, "InvoiceType");
+
+            // Parse required timestamps
+            var issueDateStr = GetStringField(c, "IssueDate");
+            if (!DateTimeOffset.TryParse(issueDateStr, null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var issueDate))
+                return false;
+
+            var genTsStr = GetStringField(c, "GenerationTimestamp");
+            if (!DateTimeOffset.TryParse(genTsStr, null,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var generationTs))
+                return false;
+
+            // Parse required decimals
+            if (!decimal.TryParse(GetStringField(c, "TotalTaxAmount"),
+                    System.Globalization.NumberStyles.Any,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var totalTaxAmount))
+                return false;
+
+            if (!decimal.TryParse(GetStringField(c, "TotalAmount"),
+                    System.Globalization.NumberStyles.Any,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var totalAmount))
+                return false;
+
+            // Recompute the hash using the same algorithm as at issuance time
+            var recomputed = ComputeInvoiceHash(
+                issuerTaxId, invoiceNumber, issueDate, invoiceType,
+                totalTaxAmount, totalAmount,
+                record.PreviousHash,   // PreviousHash is the immutable field on InvoiceRecord
+                generationTs);
+
+            return string.Equals(recomputed, record.ContentHash, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            // Malformed ContentJson or missing required fields — treat as integrity failure.
+            return false;
+        }
+    }
+
     // ── Private helpers ───────────────────────────────────────────────────────
+
+    private static string GetStringField(JsonElement e, string name)
+        => e.TryGetProperty(name, out var v) ? v.ToString() : string.Empty;
 
     private static string FormatDecimal(decimal value)
         => value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
@@ -106,7 +170,6 @@ public sealed class HashService : IHashService
 
     private static string FormatOffset(TimeSpan offset)
     {
-        // Format as "+01:00" or "+02:00" (CEST)
         var sign = offset >= TimeSpan.Zero ? "+" : "-";
         return $"{sign}{Math.Abs(offset.Hours):D2}:{Math.Abs(offset.Minutes):D2}";
     }

@@ -97,7 +97,8 @@ public sealed class InvoicesController : ControllerBase
             i.InvoiceType, i.Status, i.IssueDate,
             i.TotalAmount, i.CurrencyCode, i.CreatedAt,
             i.Customer?.Name  ?? "",
-            i.Customer?.TaxId ?? "")).ToList();
+            i.Customer?.TaxId ?? "",
+            i.RectifiedInvoiceId)).ToList();
 
         var totalPages = (int)Math.Ceiling((double)total / pageSize);
 
@@ -234,31 +235,42 @@ public sealed class InvoicesController : ControllerBase
         var (invoices, _) = await _invoiceRepo.GetByIssuerFilteredAsync(
             issuerId, page, pageSize, ct: ct);
 
-        var result = new List<LedgerEntryDto>();
+        if (!invoices.Any())
+            return Ok(Array.Empty<LedgerEntryDto>());
 
-        foreach (var invoice in invoices)
-        {
-            var records = await _recordRepo.GetByInvoiceIdAsync(invoice.Id, ct);
-            result.AddRange(records.Select(r => new LedgerEntryDto(
-                RecordId:       r.Id,
-                InvoiceId:      invoice.Id,
-                FullNumber:     $"{invoice.SeriesCode}-{invoice.InvoiceNumber}",
-                CustomerName:   invoice.Customer?.Name  ?? "",
-                CustomerTaxId:  invoice.Customer?.TaxId ?? "",
-                IssueDate:      invoice.IssueDate,
-                TotalAmount:    invoice.TotalAmount,
-                Status:         invoice.Status,
-                RecordType:     r.RecordType,
-                SequenceNumber: r.SequenceNumber,
-                ContentHash:    r.ContentHash,
-                PreviousHash:   r.PreviousHash,
-                SubmissionState: r.SubmissionState,
-                SubmittedAt:    r.SubmittedAt,
-                AeatCsv:        r.AEATCsv,
-                CreatedAt:      r.CreatedAt)));
-        }
+        // Una única consulta SQL para todos los registros de la página (evita N+1)
+        var invoiceIds = invoices.Select(i => i.Id).ToList();
+        var allRecords = await _recordRepo.GetByInvoiceIdsAsync(invoiceIds, ct);
 
-        return Ok(result.OrderBy(e => e.SequenceNumber));
+        // Diccionario para join en memoria O(1)
+        var invoiceMap = invoices.ToDictionary(i => i.Id);
+
+        var result = allRecords
+            .Where(r => invoiceMap.ContainsKey(r.InvoiceId))
+            .Select(r =>
+            {
+                var inv = invoiceMap[r.InvoiceId];
+                return new LedgerEntryDto(
+                    RecordId:        r.Id,
+                    InvoiceId:       inv.Id,
+                    FullNumber:      $"{inv.SeriesCode}-{inv.InvoiceNumber}",
+                    CustomerName:    inv.Customer?.Name  ?? "",
+                    CustomerTaxId:   inv.Customer?.TaxId ?? "",
+                    IssueDate:       inv.IssueDate,
+                    TotalAmount:     inv.TotalAmount,
+                    Status:          inv.Status,
+                    RecordType:      r.RecordType,
+                    SequenceNumber:  r.SequenceNumber,
+                    ContentHash:     r.ContentHash,
+                    PreviousHash:    r.PreviousHash,
+                    SubmissionState: r.SubmissionState,
+                    SubmittedAt:     r.SubmittedAt,
+                    AeatCsv:         r.AEATCsv,
+                    CreatedAt:       r.CreatedAt);
+            })
+            .OrderBy(e => e.SequenceNumber);
+
+        return Ok(result);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

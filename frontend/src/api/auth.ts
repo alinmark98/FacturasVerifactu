@@ -17,6 +17,8 @@ export interface RegisterRequest {
   postalCode?: string
   city?: string
   provinceCode?: string
+  /** RGPD Art. 7 — consentimiento explícito. Debe ser true para registrarse. */
+  acceptsPrivacyPolicy: boolean
 }
 
 export interface AuthResponse {
@@ -45,5 +47,19 @@ export const authApi = {
   // Invalidates the refresh token on the server and clears the cookie.
   logout: async (): Promise<void> => {
     await apiClient.post('/auth/logout')
+  },
+
+  // Requests a password-reset email. Always resolves (server never reveals if email exists).
+  forgotPassword: async (email: string): Promise<void> => {
+    await apiClient.post('/auth/forgot-password', { email })
+  },
+
+  // Validates the one-time token and sets the new password.
+  resetPassword: async (
+    token: string,
+    newPassword: string,
+    confirmPassword: string,
+  ): Promise<void> => {
+    await apiClient.post('/auth/reset-password', { token, newPassword, confirmPassword })
   },
 }

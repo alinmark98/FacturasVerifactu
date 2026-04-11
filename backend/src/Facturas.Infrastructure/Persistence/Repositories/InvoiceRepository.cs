@@ -87,16 +87,27 @@ public sealed class InvoiceRepository : IInvoiceRepository
         var now   = DateTimeOffset.UtcNow;
         var start = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
 
+        // Rectificativas (R1-R5) son documentos de corrección, no ingresos nuevos.
+        // La original queda cancelada al emitir la rectificativa, por lo que solo
+        // contamos facturas F1/F2/F3 no canceladas como facturación real del mes.
+        var rectificativeTypes = new[]
+        {
+            InvoiceType.R1, InvoiceType.R2, InvoiceType.R3,
+            InvoiceType.R4, InvoiceType.R5
+        };
+
         var issuedThisMonth = await _db.Invoices
             .Where(i => i.IssuerId == issuerId
                      && i.IssueDate >= start
-                     && i.Status != InvoiceStatus.Cancelled)
+                     && i.Status != InvoiceStatus.Cancelled
+                     && !rectificativeTypes.Contains(i.InvoiceType))
             .CountAsync(ct);
 
         var amountThisMonth = await _db.Invoices
             .Where(i => i.IssuerId == issuerId
                      && i.IssueDate >= start
-                     && i.Status != InvoiceStatus.Cancelled)
+                     && i.Status != InvoiceStatus.Cancelled
+                     && !rectificativeTypes.Contains(i.InvoiceType))
             .SumAsync(i => (decimal?)i.TotalAmount, ct) ?? 0m;
 
         var pending = await _db.Invoices

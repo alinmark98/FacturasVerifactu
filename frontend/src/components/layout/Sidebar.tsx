@@ -6,11 +6,12 @@ import { useAuthStore } from '../../store/authStore'
 import { authApi } from '../../api/auth'
 
 const navItems = [
-  { to: '/dashboard', icon: 'home', label: 'Inicio' },
-  { to: '/invoices', icon: 'description', label: 'Facturas' },
-  { to: '/quotes', icon: 'request_quote', label: 'Presupuestos' },
-  { to: '/counterparties', icon: 'group', label: 'Clientes' },
-  { to: '/verifactu', icon: 'verified_user', label: 'VeriFactu' },
+  { to: '/dashboard',      icon: 'home',          label: 'Inicio' },
+  { to: '/invoices',       icon: 'description',   label: 'Facturas' },
+  { to: '/quotes',         icon: 'request_quote', label: 'Presupuestos' },
+  { to: '/counterparties', icon: 'group',         label: 'Clientes' },
+  { to: '/products',       icon: 'inventory_2',   label: 'Productos' },
+  { to: '/verifactu',      icon: 'verified_user', label: 'VeriFactu' },
 ]
 
 export default function Sidebar() {

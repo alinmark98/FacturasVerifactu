@@ -42,6 +42,10 @@ try
                     "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}");
     });
 
+    // ── Validación de secretos críticos al arrancar ───────────────────────────
+    // Bloquea el inicio si se detectan valores placeholder en producción.
+    ValidateRequiredSecrets(builder.Configuration, builder.Environment);
+
     // ── Infrastructure (EF Core, repositories, services) ─────────────────────
     builder.Services.AddInfrastructure(builder.Configuration);
 
@@ -82,7 +86,13 @@ try
             };
         });
 
-    builder.Services.AddAuthorization();
+    builder.Services.AddAuthorization(options =>
+    {
+        // Explicit policy so [Authorize(Policy = "SuperAdmin")] also works
+        // in addition to [Authorize(Roles = "SuperAdmin")].
+        options.AddPolicy("SuperAdmin", policy =>
+            policy.RequireRole("SuperAdmin"));
+    });
 
     // ── Controllers ───────────────────────────────────────────────────────────
     builder.Services.AddControllers()
@@ -177,6 +187,16 @@ try
             limiterOptions.QueueProcessingOrder     = QueueProcessingOrder.OldestFirst;
             limiterOptions.QueueLimit               = 10;
         });
+
+        // Admin endpoints: max 30 peticiones / minuto por IP
+        // Stricter than the general API to limit information exposure.
+        options.AddFixedWindowLimiter("admin", limiterOptions =>
+        {
+            limiterOptions.PermitLimit          = 30;
+            limiterOptions.Window               = TimeSpan.FromMinutes(1);
+            limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
+            limiterOptions.QueueLimit           = 0;
+        });
     });
 
     // ── CORS (configure for your frontend origin in production) ───────────────
@@ -211,6 +231,12 @@ try
     // Uses context.Database.Migrate() — NOT EnsureCreated.
     // Idempotent: safe to call on every startup. Creates DB if it does not exist.
     await ApplyMigrationsAsync(app);
+
+    // ── SuperAdmin seed ───────────────────────────────────────────────────────
+    // Only runs when SuperAdmin:Email and SuperAdmin:Password are set in config.
+    // Idempotent: skipped if an account with that email already exists.
+    // SECURITY: Remove or clear SuperAdmin:Password from config after first run.
+    await SeedSuperAdminAsync(app);
 
     // ── Middleware pipeline ───────────────────────────────────────────────────
     app.UseSerilogRequestLogging(opts =>
@@ -279,8 +305,9 @@ try
         app.UseHsts();
     }
 
-    app.UseHttpsRedirection();
     app.UseCors("AllowFrontend");
+    if (!app.Environment.IsDevelopment())
+        app.UseHttpsRedirection();
     app.UseAuthentication();
     app.UseAuthorization();
     app.MapControllers();
@@ -304,6 +331,111 @@ finally
     await Log.CloseAndFlushAsync();
 }
 
+// ── Secret validation helper ──────────────────────────────────────────────────
+static void ValidateRequiredSecrets(IConfiguration config, IWebHostEnvironment env)
+{
+    var errors = new List<string>();
+
+    // En producción, bloquear completamente si hay placeholders
+    var isProduction = env.IsProduction();
+
+    var jwtKey = config["Jwt:Key"] ?? "";
+    if (jwtKey.StartsWith("CHANGE_ME") || jwtKey.Length < 32)
+    {
+        var msg = "Jwt:Key no está configurada o es demasiado corta (mínimo 32 bytes). " +
+                  "Generar con: openssl rand -base64 32";
+        if (isProduction) errors.Add(msg);
+        else Log.Warning("⚠️  CONFIGURACIÓN INSEGURA: {Msg}", msg);
+    }
+
+    var masterKey = config["CertificateProtection:MasterKey"] ?? "";
+    if (string.IsNullOrWhiteSpace(masterKey))
+    {
+        var msg = "CertificateProtection:MasterKey está vacía. " +
+                  "Generar con: openssl rand -base64 32";
+        if (isProduction) errors.Add(msg);
+        else Log.Warning("⚠️  CONFIGURACIÓN INSEGURA: {Msg}", msg);
+    }
+
+    var softwareNif = config["AEAT:SoftwareNif"] ?? "";
+    if (softwareNif.Contains("PENDIENTE") || string.IsNullOrWhiteSpace(softwareNif))
+    {
+        var msg = "AEAT:SoftwareNif no está configurado. Registrar el SIF en AEAT " +
+                  "(Orden HAC/1177/2024 Art. 8) y configurar el NIF del fabricante.";
+        if (isProduction) errors.Add(msg);
+        else Log.Warning("⚠️  VERIFACTU: {Msg}", msg);
+    }
+
+    var connStr = config.GetConnectionString("DefaultConnection") ?? "";
+    if (connStr.Contains("CHANGE_ME"))
+    {
+        var msg = "ConnectionStrings:DefaultConnection contiene un placeholder. " +
+                  "Configurar como variable de entorno en producción.";
+        if (isProduction) errors.Add(msg);
+        else Log.Warning("⚠️  CONFIGURACIÓN INSEGURA: {Msg}", msg);
+    }
+
+    if (errors.Count > 0)
+    {
+        Log.Fatal("❌ La aplicación no puede iniciarse en Production con configuración insegura:");
+        foreach (var error in errors)
+            Log.Fatal("   → {Error}", error);
+        throw new InvalidOperationException(
+            "Configuración de producción inválida. Revisar los logs para más detalles.");
+    }
+}
+
+// ── SuperAdmin seed ───────────────────────────────────────────────────────────
+static async Task SeedSuperAdminAsync(WebApplication app)
+{
+    var config = app.Services.GetRequiredService<IConfiguration>();
+    var email    = config["SuperAdmin:Email"];
+    var password = config["SuperAdmin:Password"];
+
+    if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        return; // Not configured — skip
+
+    using var scope  = app.Services.CreateScope();
+    var db     = scope.ServiceProvider.GetRequiredService<FacturasDbContext>();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+
+    var exists = await db.Issuers.AnyAsync(i => i.Email == email.ToLowerInvariant());
+    if (exists)
+    {
+        logger.LogInformation("SuperAdmin account already exists — skipping seed");
+        return;
+    }
+
+    var issuer = Facturas.Domain.Entities.Issuer.Create(
+        taxId:       "ADMIN0000",
+        name:        "Super Admin",
+        address:     "Plataforma",
+        postalCode:  "00000",
+        city:        "Madrid",
+        provinceCode:"M",
+        email:       email);
+
+    // Hash password using the same PBKDF2-SHA256 scheme as AuthController
+    var salt = System.Security.Cryptography.RandomNumberGenerator.GetBytes(16);
+    var hash = System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2(
+        password, salt, 100_000,
+        System.Security.Cryptography.HashAlgorithmName.SHA256, 32);
+    issuer.SetPasswordHash($"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}");
+
+    // Promote to SuperAdmin via direct EF Core update after insert
+    db.Issuers.Add(issuer);
+    await db.SaveChangesAsync();
+
+    // Set is_super_admin = true directly (no domain method exposed intentionally)
+    await db.Database.ExecuteSqlRawAsync(
+        "UPDATE issuers SET is_super_admin = true WHERE id = {0}", issuer.Id);
+
+    logger.LogWarning(
+        "✅ SuperAdmin account created: {Email}. " +
+        "IMPORTANT: Remove SuperAdmin:Password from appsettings after first run.",
+        email);
+}
+
 // ── Migration helper ──────────────────────────────────────────────────────────
 static async Task ApplyMigrationsAsync(WebApplication app)
 {
@@ -314,6 +446,19 @@ static async Task ApplyMigrationsAsync(WebApplication app)
     try
     {
         logger.LogInformation("Applying EF Core migrations…");
+
+        // One-time fix: rename duplicate migration ID in history (20240110000000 → 20240110000001).
+        // Two migrations were accidentally created with the same timestamp; this corrects the DB record.
+        // Guard prevents duplicate-key error if the target ID already exists (fix already applied).
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE "__EFMigrationsHistory"
+            SET "MigrationId" = '20240110000001_AddSuperAdmin'
+            WHERE "MigrationId" = '20240110000000_AddSuperAdmin'
+              AND NOT EXISTS (
+                SELECT 1 FROM "__EFMigrationsHistory"
+                WHERE "MigrationId" = '20240110000001_AddSuperAdmin'
+              );
+            """);
 
         // Creates the database if it does not exist, then applies all pending migrations.
         // This is equivalent to running: dotnet ef database update

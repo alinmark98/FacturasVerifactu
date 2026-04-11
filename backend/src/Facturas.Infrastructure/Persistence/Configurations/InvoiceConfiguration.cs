@@ -97,6 +97,13 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .HasColumnName("rectification_reason")
             .HasMaxLength(500);
 
+        // LEG-001: RD 1619/2012 Art. 15 — método de rectificación obligatorio en R1–R5.
+        builder.Property(x => x.RectificationMethod)
+            .HasColumnName("rectification_method")
+            .HasConversion<string>()
+            .HasMaxLength(20)
+            .IsRequired(false);
+
         builder.Property(x => x.CreatedAt)
             .HasColumnName("created_at")
             .HasColumnType("timestamptz")
@@ -135,10 +142,10 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .OnDelete(DeleteBehavior.Restrict);
 
         // ── Indexes ───────────────────────────────────────────────────────────
-        // Unique invoice number per issuer (multi-tenant uniqueness)
-        builder.HasIndex(x => new { x.IssuerId, x.InvoiceNumber })
+        // Unique invoice number per issuer+series (RD 1007/2023: el número es único dentro de la serie)
+        builder.HasIndex(x => new { x.IssuerId, x.SeriesCode, x.InvoiceNumber })
             .IsUnique()
-            .HasDatabaseName("ix_invoices_issuer_number");
+            .HasDatabaseName("ix_invoices_issuer_series_number");
 
         builder.HasIndex(x => x.IssuerId)
             .HasDatabaseName("ix_invoices_issuer_id");

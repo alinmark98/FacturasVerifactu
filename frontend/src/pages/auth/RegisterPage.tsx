@@ -19,6 +19,10 @@ const schema = z.object({
   postalCode:   z.string().optional(),
   city:         z.string().optional(),
   provinceCode: z.string().optional(),
+  // RGPD Art. 7 — consentimiento explícito obligatorio
+  acceptsPrivacyPolicy: z.literal(true, {
+    errorMap: () => ({ message: 'Debes aceptar la política de privacidad para continuar.' })
+  }),
 }).refine((d) => d.password === d.confirmPassword, {
   message: 'Las contraseñas no coinciden',
   path: ['confirmPassword'],
@@ -31,6 +35,8 @@ export default function RegisterPage() {
   const login    = useAuthStore((s) => s.login)
   const [apiError, setApiError] = useState<string | null>(null)
   const [step, setStep] = useState<1 | 2>(1)
+  const [showPassword, setShowPassword] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
 
   const {
     register,
@@ -40,7 +46,7 @@ export default function RegisterPage() {
   } = useForm<FormValues>({ resolver: zodResolver(schema) })
 
   const goToStep2 = async () => {
-    const ok = await trigger(['email', 'password', 'confirmPassword'])
+    const ok = await trigger(['email', 'password', 'confirmPassword', 'acceptsPrivacyPolicy'])
     if (ok) setStep(2)
   }
 
@@ -48,16 +54,17 @@ export default function RegisterPage() {
     setApiError(null)
     try {
       const res = await authApi.register({
-        email:        values.email,
-        password:     values.password,
-        taxId:        values.taxId,
-        name:         values.name,
-        tradeName:    values.tradeName || undefined,
-        phone:        values.phone     || undefined,
-        address:      values.address   || undefined,
-        postalCode:   values.postalCode || undefined,
-        city:         values.city      || undefined,
-        provinceCode: values.provinceCode || undefined,
+        email:               values.email,
+        password:            values.password,
+        taxId:               values.taxId,
+        name:                values.name,
+        tradeName:           values.tradeName || undefined,
+        phone:               values.phone     || undefined,
+        address:             values.address   || undefined,
+        postalCode:          values.postalCode || undefined,
+        city:                values.city      || undefined,
+        provinceCode:        values.provinceCode || undefined,
+        acceptsPrivacyPolicy: true,
       })
       login(res.user, res.accessToken)
       navigate('/dashboard', { replace: true })
@@ -128,27 +135,83 @@ export default function RegisterPage() {
 
                 <div className="space-y-2">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Contraseña</label>
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder="Mínimo 8 caracteres"
-                    className="w-full px-4 py-3 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
-                    {...register('password')}
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      placeholder="Mínimo 8 caracteres"
+                      className="w-full px-4 py-3 pr-11 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                      {...register('password')}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-primary transition-colors"
+                      tabIndex={-1}
+                      aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    >
+                      <Icon name={showPassword ? 'visibility_off' : 'visibility'} size={20} />
+                    </button>
+                  </div>
                   {errors.password && <p className="text-[12px] text-error px-1">{errors.password.message}</p>}
                 </div>
 
                 <div className="space-y-2">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Repetir contraseña</label>
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder="••••••••"
-                    className="w-full px-4 py-3 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
-                    {...register('confirmPassword')}
-                  />
+                  <div className="relative">
+                    <input
+                      type={showConfirm ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      placeholder="••••••••"
+                      className="w-full px-4 py-3 pr-11 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                      {...register('confirmPassword')}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirm((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-primary transition-colors"
+                      tabIndex={-1}
+                      aria-label={showConfirm ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    >
+                      <Icon name={showConfirm ? 'visibility_off' : 'visibility'} size={20} />
+                    </button>
+                  </div>
                   {errors.confirmPassword && <p className="text-[12px] text-error px-1">{errors.confirmPassword.message}</p>}
                 </div>
+
+                {/* RGPD Art. 7 — Consentimiento explícito */}
+                <div className="flex items-start gap-3 pt-1">
+                  <input
+                    type="checkbox"
+                    id="acceptsPrivacyPolicy"
+                    className="mt-0.5 h-4 w-4 rounded border-outline-variant/40 text-primary focus:ring-primary/30 cursor-pointer"
+                    {...register('acceptsPrivacyPolicy')}
+                  />
+                  <label htmlFor="acceptsPrivacyPolicy" className="text-[12px] text-on-surface-variant leading-relaxed cursor-pointer">
+                    He leído y acepto la{' '}
+                    <a
+                      href="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary font-semibold hover:underline"
+                    >
+                      política de privacidad
+                    </a>
+                    {' '}y los{' '}
+                    <a
+                      href="/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary font-semibold hover:underline"
+                    >
+                      términos de uso
+                    </a>
+                    . (RGPD Art. 7 — consentimiento)
+                  </label>
+                </div>
+                {errors.acceptsPrivacyPolicy && (
+                  <p className="text-[12px] text-error px-1">{errors.acceptsPrivacyPolicy.message}</p>
+                )}
 
                 <button
                   type="button"

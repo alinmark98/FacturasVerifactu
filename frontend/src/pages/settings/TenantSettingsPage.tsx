@@ -35,6 +35,7 @@ const issuerSchema = z.object({
   provinceCode: z.string().optional(),
   tradeName:    z.string().optional(),
   phone:        z.string().optional(),
+  iban:         z.string().optional(),
 })
 
 const certUploadSchema = z.object({
@@ -65,6 +66,7 @@ interface IssuerResponse {
   provinceCode:   string
   email:          string
   phone?:         string
+  iban?:          string
   hasCertificate: boolean
 }
 
@@ -177,7 +179,10 @@ export default function TenantSettingsPage() {
       const { data } = await apiClient.put(`/issuers/${issuerId}`, values)
       return data
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['issuer', issuerId] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['issuer', issuerId] })
+      issuerApi.invalidateProfileCache(issuerId)
+    },
   })
 
   // Load logo — getLogo checks localStorage first, so this is a cache miss fallback only.
@@ -273,6 +278,7 @@ export default function TenantSettingsPage() {
       provinceCode: '',
       tradeName:    '',
       phone:        '',
+      iban:         '',
     },
   })
 
@@ -287,6 +293,7 @@ export default function TenantSettingsPage() {
         provinceCode: issuer.provinceCode ?? '',
         tradeName:    issuer.tradeName    ?? '',
         phone:        issuer.phone        ?? '',
+        iban:         issuer.iban         ?? '',
       })
     }
   }, [issuer, reset])
@@ -384,6 +391,7 @@ export default function TenantSettingsPage() {
               />
               <Input label="Teléfono" type="tel" placeholder="+34 900 000 000" {...register('phone')} />
             </div>
+            <Input label="IBAN" placeholder="ES76 0049 0001 5012 3456 7890" {...register('iban')} />
             <Input label="Dirección fiscal" placeholder="Calle Mayor, 1" {...register('address')} />
             <div className="grid grid-cols-3 gap-4">
               <Input label="CP" placeholder="28001" {...register('postalCode')} />

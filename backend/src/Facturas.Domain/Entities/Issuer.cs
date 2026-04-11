@@ -23,6 +23,7 @@ public sealed class Issuer : BaseEntity
     // ── Contact ───────────────────────────────────────────────────────────────
     public string Email { get; private set; } = default!;
     public string? Phone { get; private set; }
+    public string? Iban { get; private set; }
 
     // ── Credentials ───────────────────────────────────────────────────────────
     /// <summary>PBKDF2-SHA256 password hash (null for demo/legacy accounts).</summary>
@@ -224,4 +225,9 @@ public sealed class Issuer : BaseEntity
     public void Activate() => IsActive = true;
 
     public void SetLogo(string? logoBase64) => LogoBase64 = logoBase64;
+
+    public void SetIban(string? iban)
+    {
+        Iban = string.IsNullOrWhiteSpace(iban) ? null : iban.Trim().Replace(" ", "").ToUpperInvariant();
+    }
 }

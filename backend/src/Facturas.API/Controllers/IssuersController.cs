@@ -92,6 +92,7 @@ public sealed class IssuersController : ControllerBase
             dto.Email        ?? issuer.Email,
             dto.TradeName,
             dto.Phone);
+        issuer.SetIban(dto.Iban);
 
         await _uow.SaveChangesAsync(ct);
         return Ok(MapToDto(issuer));
@@ -393,7 +394,7 @@ public sealed class IssuersController : ControllerBase
         i.Id, i.TaxId, i.Name, i.TradeName,
         i.Address, i.PostalCode, i.City,
         i.ProvinceCode, i.CountryCode,
-        i.Email, i.Phone, i.IsActive,
+        i.Email, i.Phone, i.Iban, i.IsActive,
         !string.IsNullOrWhiteSpace(i.CertificateThumbprint),
         i.CreatedAt);
 }
@@ -420,7 +421,8 @@ public record UpdateIssuerDto(
     string? City         = null,
     string? ProvinceCode = null,
     string? Email        = null,
-    string? Phone        = null);
+    string? Phone        = null,
+    string? Iban         = null);
 
 public record IssuerResponseDto(
     Guid           Id,
@@ -434,6 +436,7 @@ public record IssuerResponseDto(
     string         CountryCode,
     string         Email,
     string?        Phone,
+    string?        Iban,
     bool           IsActive,
     bool           HasCertificate,
     DateTimeOffset CreatedAt);

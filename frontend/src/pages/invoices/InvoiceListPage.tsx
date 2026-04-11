@@ -1,11 +1,17 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { SlidersHorizontal, X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { SlidersHorizontal, X, ChevronLeft, ChevronRight, FileDown, Download, Loader2 } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import { useInvoices } from '../../hooks/useInvoices'
+import { useAuthStore } from '../../store/authStore'
 import { formatEuro, formatDate } from '../../utils/formatters'
-import type { InvoiceStatus } from '../../types/invoice.types'
+import {
+  bulkDownloadInvoicesPdf,
+  bulkDownloadInvoicesXml,
+  type InvoiceRef,
+} from '../../utils/bulkDownload'
+import type { InvoiceStatus, InvoiceSummary } from '../../types/invoice.types'
 
 const PAGE_SIZE = 50
 
@@ -34,13 +40,17 @@ function fmtFilterDate(iso: string) {
   return `${d}/${m}/${y}`
 }
 
-// Appends T00:00:00Z to a YYYY-MM-DD string to ensure unambiguous UTC comparison on the backend.
 function toUtcDay(iso: string) {
   return iso ? iso + 'T00:00:00Z' : undefined
 }
 
+function toRef(inv: InvoiceSummary): InvoiceRef {
+  return { id: inv.id, invoiceNumber: inv.invoiceNumber, seriesCode: inv.seriesCode, status: inv.status }
+}
+
 export default function InvoiceListPage() {
-  const navigate = useNavigate()
+  const navigate   = useNavigate()
+  const issuerId   = useAuthStore((s) => s.user?.tenantId ?? '')
 
   const [search,       setSearch]       = useState('')
   const [filtersOpen,  setFiltersOpen]  = useState(false)
@@ -48,6 +58,8 @@ export default function InvoiceListPage() {
   const [dateFrom,     setDateFrom]     = useState('')
   const [dateTo,       setDateTo]       = useState('')
   const [page,         setPage]         = useState(1)
+  const [selectedIds,  setSelectedIds]  = useState<Set<string>>(new Set())
+  const [downloading,  setDownloading]  = useState<'pdf' | 'xml' | null>(null)
 
   const activeFilterCount = [statusFilter, dateFrom, dateTo].filter(Boolean).length
 
@@ -74,6 +86,65 @@ export default function InvoiceListPage() {
     setDateFrom('')
     setDateTo('')
     setPage(1)
+  }
+
+  function toggleSelect(id: string, e: React.MouseEvent) {
+    e.stopPropagation()
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const allSelected   = items.length > 0 && items.every((inv) => selectedIds.has(inv.id))
+  const someSelected  = items.some((inv) => selectedIds.has(inv.id))
+
+  function toggleSelectAll(e: React.MouseEvent) {
+    e.stopPropagation()
+    if (allSelected) {
+      setSelectedIds(new Set())
+    } else {
+      setSelectedIds(new Set(items.map((inv) => inv.id)))
+    }
+  }
+
+  const selectedRefs = items
+    .filter((inv) => selectedIds.has(inv.id))
+    .map(toRef)
+
+  async function handleBulkPdf() {
+    if (!selectedRefs.length) return
+    setDownloading('pdf')
+    try {
+      await bulkDownloadInvoicesPdf(selectedRefs, issuerId)
+    } catch (err) {
+      console.error('Bulk PDF error:', err)
+      alert('Error al generar los PDFs.')
+    } finally {
+      setDownloading(null)
+    }
+  }
+
+  async function handleBulkXml() {
+    if (!selectedRefs.length) return
+    const xmlRefs = selectedRefs.filter((r) =>
+      ['Issued', 'Submitted', 'Accepted'].includes(r.status),
+    )
+    if (!xmlRefs.length) {
+      alert('Solo se puede descargar XML de facturas emitidas, enviadas o aceptadas.')
+      return
+    }
+    setDownloading('xml')
+    try {
+      await bulkDownloadInvoicesXml(xmlRefs)
+    } catch (err) {
+      console.error('Bulk XML error:', err)
+      alert('Error al descargar los XMLs.')
+    } finally {
+      setDownloading(null)
+    }
   }
 
   return (
@@ -222,7 +293,19 @@ export default function InvoiceListPage() {
       ) : (
         <>
           <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5 shadow-[0_4px_20px_rgba(0,0,0,0.02)] overflow-hidden">
-            <div className="grid grid-cols-[auto_2fr_1fr_1fr_auto_auto] gap-4 px-6 py-3 border-b border-outline-variant/10">
+            {/* Header row */}
+            <div className="grid grid-cols-[auto_auto_2fr_1fr_1fr_auto_auto] gap-4 px-6 py-3 border-b border-outline-variant/10">
+              {/* Select-all checkbox */}
+              <div className="flex items-center">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected }}
+                  onChange={() => {}}
+                  onClick={toggleSelectAll}
+                  className="h-4 w-4 rounded border-outline-variant/40 text-primary accent-primary cursor-pointer"
+                />
+              </div>
               {['', 'Cliente', 'Número', 'Fecha', 'Estado', 'Total'].map((h) => (
                 <span key={h} className="text-[0.6875rem] font-semibold text-on-surface-variant uppercase tracking-wider">
                   {h}
@@ -234,6 +317,7 @@ export default function InvoiceListPage() {
               const initials = (inv.customerName || '?').charAt(0).toUpperCase()
               const cfg      = STATUS_CFG[inv.status]
               const fullNum  = `${inv.seriesCode}-${inv.invoiceNumber}`
+              const selected = selectedIds.has(inv.id)
               return (
                 <motion.div
                   key={inv.id}
@@ -241,8 +325,20 @@ export default function InvoiceListPage() {
                   animate={{ opacity: 1 }}
                   transition={{ delay: i * 0.02 }}
                   onClick={() => navigate(`/invoices/${inv.id}`)}
-                  className="grid grid-cols-[auto_2fr_1fr_1fr_auto_auto] gap-4 items-center px-6 py-3.5 hover:bg-surface-container-low cursor-pointer transition-colors border-b border-outline-variant/5 last:border-0"
+                  className={`grid grid-cols-[auto_auto_2fr_1fr_1fr_auto_auto] gap-4 items-center px-6 py-3.5 cursor-pointer transition-colors border-b border-outline-variant/5 last:border-0 ${
+                    selected
+                      ? 'bg-primary-fixed/30 hover:bg-primary-fixed/40'
+                      : 'hover:bg-surface-container-low'
+                  }`}
                 >
+                  <div className="flex items-center" onClick={(e) => toggleSelect(inv.id, e)}>
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => {}}
+                      className="h-4 w-4 rounded border-outline-variant/40 text-primary accent-primary cursor-pointer"
+                    />
+                  </div>
                   <div className="h-8 w-8 rounded-full bg-primary-fixed flex items-center justify-center text-on-primary-fixed-variant text-xs font-bold flex-shrink-0">
                     {initials}
                   </div>
@@ -273,6 +369,58 @@ export default function InvoiceListPage() {
           />
         </>
       )}
+
+      {/* Floating action bar */}
+      <AnimatePresence>
+        {selectedIds.size > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 24 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl bg-on-surface text-surface shadow-[0_8px_32px_rgba(0,0,0,0.24)] whitespace-nowrap"
+          >
+            <span className="text-[13px] font-semibold text-surface/80 pl-1">
+              {selectedIds.size} {selectedIds.size === 1 ? 'seleccionada' : 'seleccionadas'}
+            </span>
+
+            <div className="w-px h-5 bg-surface/20" />
+
+            <button
+              onClick={handleBulkPdf}
+              disabled={!!downloading}
+              className="flex items-center gap-1.5 h-8 px-3 rounded-xl bg-surface/10 hover:bg-surface/20 text-surface text-[13px] font-medium transition-colors disabled:opacity-50"
+            >
+              {downloading === 'pdf'
+                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                : <FileDown className="h-3.5 w-3.5" />
+              }
+              PDF
+            </button>
+
+            <button
+              onClick={handleBulkXml}
+              disabled={!!downloading}
+              className="flex items-center gap-1.5 h-8 px-3 rounded-xl bg-surface/10 hover:bg-surface/20 text-surface text-[13px] font-medium transition-colors disabled:opacity-50"
+            >
+              {downloading === 'xml'
+                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                : <Download className="h-3.5 w-3.5" />
+              }
+              XML
+            </button>
+
+            <div className="w-px h-5 bg-surface/20" />
+
+            <button
+              onClick={() => setSelectedIds(new Set())}
+              className="h-7 w-7 rounded-xl flex items-center justify-center hover:bg-surface/20 transition-colors"
+            >
+              <X className="h-4 w-4 text-surface/70" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -329,6 +477,7 @@ function Skeleton() {
     <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5">
       {[...Array(5)].map((_, i) => (
         <div key={i} className="flex items-center gap-4 px-6 py-4 border-b border-outline-variant/5 last:border-0 animate-pulse">
+          <div className="h-4 w-4 bg-surface-container rounded flex-shrink-0" />
           <div className="h-8 w-8 bg-surface-container rounded-full flex-shrink-0" />
           <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[160px]" />
           <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[120px]" />

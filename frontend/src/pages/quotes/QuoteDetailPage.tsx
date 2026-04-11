@@ -5,9 +5,10 @@ import { motion } from 'framer-motion'
 import { FileDown, FileSpreadsheet, Pencil } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
-import { quotesApi, issuerApi } from '../../api/quotes'
+import { quotesApi } from '../../api/quotes'
 import { useAuthStore } from '../../store/authStore'
 import { formatEuro, formatDate } from '../../utils/formatters'
+import { exportQuotePdf } from '../../utils/pdfExport'
 import type { QuoteDetail, QuoteStatus } from '../../types/quote.types'
 
 const statusConfig: Record<QuoteStatus, { label: string; bg: string; text: string }> = {
@@ -16,189 +17,6 @@ const statusConfig: Record<QuoteStatus, { label: string; bg: string; text: strin
   Accepted:  { label: 'Aceptado',   bg: 'bg-primary-fixed',             text: 'text-on-primary-fixed-variant' },
   Rejected:  { label: 'Rechazado',  bg: 'bg-error-container',           text: 'text-on-error-container' },
   Cancelled: { label: 'Anulado',    bg: 'bg-error-container',           text: 'text-on-error-container' },
-}
-
-// ── helpers ───────────────────────────────────────────────────────────────────
-// Normalizes any image (PNG/JPEG/WebP) to a JPEG data URL scaled to ≤800×320 px.
-// Returns { dataUrl, pxW, pxH } so the caller can compute a proportional display size.
-async function normalizeLogoForPdf(
-  src: string,
-): Promise<{ dataUrl: string; pxW: number; pxH: number } | null> {
-  return new Promise((resolve) => {
-    const img = new Image()
-    img.onload = () => {
-      try {
-        const w0 = img.naturalWidth
-        const h0 = img.naturalHeight
-        if (!w0 || !h0) { resolve(null); return }
-        const MAX_W = 800
-        const MAX_H = 320
-        const scale = Math.min(1, MAX_W / w0, MAX_H / h0)
-        const w = Math.max(1, Math.round(w0 * scale))
-        const h = Math.max(1, Math.round(h0 * scale))
-        const canvas = document.createElement('canvas')
-        canvas.width  = w
-        canvas.height = h
-        const ctx = canvas.getContext('2d')!
-        ctx.fillStyle = '#ffffff'
-        ctx.fillRect(0, 0, w, h)
-        ctx.drawImage(img, 0, 0, w, h)
-        resolve({ dataUrl: canvas.toDataURL('image/jpeg', 0.88), pxW: w, pxH: h })
-      } catch { resolve(null) }
-    }
-    img.onerror = () => resolve(null)
-    img.src = src.startsWith('data:') ? src : `data:image/png;base64,${src}`
-  })
-}
-
-// ── PDF export ────────────────────────────────────────────────────────────────
-async function exportPdf(quote: QuoteDetail, issuerId: string) {
-  try {
-  // jsPDF v4 uses named export; keep fallback for older builds
-  const jsPDFModule = await import('jspdf')
-  const JsPDF: any = (jsPDFModule as any).jsPDF ?? jsPDFModule.default
-  // jspdf-autotable v5 still ships a default export but guard against named-only builds
-  const autoTableModule = await import('jspdf-autotable')
-  const autoTable: any = autoTableModule.default ?? (autoTableModule as any).autoTable
-
-  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
-  const margin = 20
-  let y = margin
-
-  // Logo — fetched lazily (only when the user requests the PDF)
-  let rawLogo: string | null = null
-  try {
-    const result = await issuerApi.getLogo(issuerId)
-    rawLogo = result.logoBase64 ?? null
-  } catch { /* logo is optional */ }
-
-  if (rawLogo) {
-    const logo = await normalizeLogoForPdf(rawLogo)
-    if (logo) {
-      try {
-        // Fit within 80 mm wide × 32 mm tall, preserving aspect ratio
-        const MAX_DISPLAY_W = 80
-        const MAX_DISPLAY_H = 32
-        const ratio = Math.min(MAX_DISPLAY_W / logo.pxW, MAX_DISPLAY_H / logo.pxH)
-        const dW = Math.round(logo.pxW * ratio * 10) / 10
-        const dH = Math.round(logo.pxH * ratio * 10) / 10
-        doc.addImage(logo.dataUrl, 'jpeg', margin, y, dW, dH)
-        y += dH + 6
-      } catch { /* logo is optional — continue without it */ }
-    }
-  }
-
-  // Title
-  doc.setFontSize(22)
-  doc.setTextColor(0, 74, 198)
-  doc.text('PRESUPUESTO', margin, y + 6)
-
-  // Quote meta (right side)
-  doc.setFontSize(9)
-  doc.setTextColor(100, 100, 100)
-  const rightX = 190
-  doc.text(`Nº: ${quote.seriesCode}-${quote.quoteNumber}`, rightX, y, { align: 'right' })
-  doc.text(`Fecha: ${formatDate(quote.issueDate)}`, rightX, y + 5, { align: 'right' })
-  if (quote.expiryDate)
-    doc.text(`Válido hasta: ${formatDate(quote.expiryDate)}`, rightX, y + 10, { align: 'right' })
-
-  y += 18
-
-  // Divider
-  doc.setDrawColor(220, 220, 220)
-  doc.line(margin, y, 190, y)
-  y += 6
-
-  // Client info
-  doc.setFontSize(8)
-  doc.setTextColor(120, 120, 120)
-  doc.text('CLIENTE', margin, y)
-  y += 4
-  doc.setFontSize(11)
-  doc.setTextColor(30, 30, 30)
-  doc.text(quote.customerName, margin, y)
-  y += 5
-  doc.setFontSize(9)
-  doc.setTextColor(100, 100, 100)
-  doc.text(`NIF/CIF: ${quote.customerTaxId}`, margin, y)
-  y += 10
-
-  // Lines table
-  autoTable(doc, {
-    startY: y,
-    head: [['Descripción', 'Cant.', 'Precio unit.', 'Dto.', 'Base', 'IVA', 'Total']],
-    body: quote.lines.map((l) => [
-      l.description,
-      l.quantity.toString(),
-      formatEuro(l.unitPriceWithoutTax),
-      l.discountRate > 0 ? `${l.discountRate}%` : '—',
-      formatEuro(l.taxableBase),
-      `${l.taxRate}%`,
-      formatEuro(l.totalAmount),
-    ]),
-    styles: { fontSize: 9, cellPadding: 3 },
-    headStyles: { fillColor: [0, 74, 198], textColor: 255, fontStyle: 'bold' },
-    alternateRowStyles: { fillColor: [248, 249, 255] },
-    columnStyles: {
-      0: { cellWidth: 'auto' },
-      1: { cellWidth: 15, halign: 'right' },
-      2: { cellWidth: 25, halign: 'right' },
-      3: { cellWidth: 15, halign: 'right' },
-      4: { cellWidth: 25, halign: 'right' },
-      5: { cellWidth: 15, halign: 'right' },
-      6: { cellWidth: 25, halign: 'right' },
-    },
-    margin: { left: margin, right: margin },
-  })
-
-  // jspdf-autotable v5 stores result on doc.lastAutoTable (same as v3).
-  // Use optional chaining to avoid TypeError if the property is absent in future versions.
-  const tableBottom: number = (doc as any).lastAutoTable?.finalY ?? y + 40
-  const finalY = tableBottom + 8
-
-  // Totals box
-  const totalsX = 120
-  doc.setDrawColor(220, 220, 220)
-  doc.setFillColor(248, 249, 255)
-  doc.roundedRect(totalsX, finalY, 70, 28, 2, 2, 'FD')
-
-  doc.setFontSize(9)
-  doc.setTextColor(100, 100, 100)
-  doc.text('Base imponible:', totalsX + 4, finalY + 7)
-  doc.text('IVA:', totalsX + 4, finalY + 13)
-  doc.setFontSize(11)
-  doc.setTextColor(0, 74, 198)
-  doc.setFont('helvetica', 'bold')
-  doc.text('TOTAL:', totalsX + 4, finalY + 23)
-
-  doc.setFontSize(9)
-  doc.setFont('helvetica', 'normal')
-  doc.setTextColor(30, 30, 30)
-  doc.text(formatEuro(quote.totalTaxableBase), 188, finalY + 7, { align: 'right' })
-  doc.text(formatEuro(quote.totalTaxAmount), 188, finalY + 13, { align: 'right' })
-  doc.setFontSize(11)
-  doc.setFont('helvetica', 'bold')
-  doc.setTextColor(0, 74, 198)
-  doc.text(formatEuro(quote.totalAmount), 188, finalY + 23, { align: 'right' })
-
-  // Notes
-  if (quote.notes) {
-    const notesY = finalY + 36
-    doc.setFont('helvetica', 'normal')
-    doc.setFontSize(8)
-    doc.setTextColor(120, 120, 120)
-    doc.text('NOTAS', margin, notesY)
-    doc.setTextColor(60, 60, 60)
-    doc.setFontSize(9)
-    const lines = doc.splitTextToSize(quote.notes, 170)
-    doc.text(lines, margin, notesY + 5)
-  }
-
-  doc.save(`presupuesto-${quote.seriesCode}-${quote.quoteNumber}.pdf`)
-  } catch (err) {
-    console.error('PDF generation failed:', err)
-    alert('No se pudo generar el PDF. Comprueba la consola para más detalles.')
-  }
 }
 
 // ── Excel export ──────────────────────────────────────────────────────────────
@@ -330,7 +148,7 @@ export default function QuoteDetailPage() {
         <div className="flex items-center gap-2">
           {/* Export buttons */}
           <button
-            onClick={() => exportPdf(quote, issuerId)}
+            onClick={() => exportQuotePdf(quote, issuerId)}
             className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-surface-container text-on-surface text-[13px] font-medium hover:bg-surface-container-high transition-colors"
           >
             <FileDown className="h-4 w-4" />

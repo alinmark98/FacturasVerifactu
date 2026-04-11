@@ -65,6 +65,10 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
             .HasColumnName("phone")
             .HasMaxLength(30);
 
+        builder.Property(x => x.Iban)
+            .HasColumnName("iban")
+            .HasMaxLength(34); // IBAN max 34 chars per ISO 13616
+
         builder.Property(x => x.PasswordHash)
             .HasColumnName("password_hash")
             .HasMaxLength(200);

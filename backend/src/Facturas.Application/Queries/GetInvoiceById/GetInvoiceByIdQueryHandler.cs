@@ -35,7 +35,10 @@ public sealed class GetInvoiceByIdQueryHandler : IRequestHandler<GetInvoiceByIdQ
             invoice.TotalTaxableBase, invoice.TotalTaxAmount, invoice.TotalAmount,
             invoice.Notes, invoice.RectifiedInvoiceId, invoice.RectificationReason,
             invoice.CreatedAt, lineDtos,
-            invoice.Customer?.Name  ?? "",
-            invoice.Customer?.TaxId ?? "");
+            invoice.Customer?.Name        ?? "",
+            invoice.Customer?.TaxId       ?? "",
+            invoice.Customer?.Address     ?? "",
+            invoice.Customer?.PostalCode  ?? "",
+            invoice.Customer?.City        ?? "");
     }
 }

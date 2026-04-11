@@ -80,6 +80,10 @@ namespace Facturas.Infrastructure.Migrations
                     .HasMaxLength(30)
                     .HasColumnName("phone");
 
+                b.Property<string>("Iban")
+                    .HasMaxLength(34)
+                    .HasColumnName("iban");
+
                 b.Property<string>("PasswordHash")
                     .HasMaxLength(200)
                     .HasColumnName("password_hash");

@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { SlidersHorizontal, X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { SlidersHorizontal, X, ChevronLeft, ChevronRight, FileDown, Loader2 } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import { useQuotes } from '../../hooks/useQuotes'
+import { useAuthStore } from '../../store/authStore'
 import { formatEuro, formatDate } from '../../utils/formatters'
-import type { QuoteStatus } from '../../types/quote.types'
+import { bulkDownloadQuotesPdf, type QuoteRef } from '../../utils/bulkDownload'
+import type { QuoteStatus, QuoteSummary } from '../../types/quote.types'
 
 const PAGE_SIZE = 50
 
@@ -36,8 +38,13 @@ function toUtcDay(iso: string) {
   return iso ? iso + 'T00:00:00Z' : undefined
 }
 
+function toRef(q: QuoteSummary): QuoteRef {
+  return { id: q.id, quoteNumber: q.quoteNumber, seriesCode: q.seriesCode }
+}
+
 export default function QuoteListPage() {
-  const navigate = useNavigate()
+  const navigate   = useNavigate()
+  const issuerId   = useAuthStore((s) => s.user?.tenantId ?? '')
 
   const [search,       setSearch]       = useState('')
   const [filtersOpen,  setFiltersOpen]  = useState(false)
@@ -45,6 +52,8 @@ export default function QuoteListPage() {
   const [dateFrom,     setDateFrom]     = useState('')
   const [dateTo,       setDateTo]       = useState('')
   const [page,         setPage]         = useState(1)
+  const [selectedIds,  setSelectedIds]  = useState<Set<string>>(new Set())
+  const [downloading,  setDownloading]  = useState(false)
 
   const activeFilterCount = [statusFilter, dateFrom, dateTo].filter(Boolean).length
 
@@ -71,6 +80,45 @@ export default function QuoteListPage() {
     setDateFrom('')
     setDateTo('')
     setPage(1)
+  }
+
+  function toggleSelect(id: string, e: React.MouseEvent) {
+    e.stopPropagation()
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const allSelected  = items.length > 0 && items.every((q) => selectedIds.has(q.id))
+  const someSelected = items.some((q) => selectedIds.has(q.id))
+
+  function toggleSelectAll(e: React.MouseEvent) {
+    e.stopPropagation()
+    if (allSelected) {
+      setSelectedIds(new Set())
+    } else {
+      setSelectedIds(new Set(items.map((q) => q.id)))
+    }
+  }
+
+  const selectedRefs = items
+    .filter((q) => selectedIds.has(q.id))
+    .map(toRef)
+
+  async function handleBulkPdf() {
+    if (!selectedRefs.length) return
+    setDownloading(true)
+    try {
+      await bulkDownloadQuotesPdf(selectedRefs, issuerId)
+    } catch (err) {
+      console.error('Bulk PDF error:', err)
+      alert('Error al generar los PDFs.')
+    } finally {
+      setDownloading(false)
+    }
   }
 
   return (
@@ -217,7 +265,18 @@ export default function QuoteListPage() {
       ) : (
         <>
           <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5 shadow-[0_4px_20px_rgba(0,0,0,0.02)] overflow-hidden">
-            <div className="grid grid-cols-[auto_2fr_1fr_1fr_1fr_auto_auto] gap-4 px-6 py-3 border-b border-outline-variant/10">
+            {/* Header row */}
+            <div className="grid grid-cols-[auto_auto_2fr_1fr_1fr_1fr_auto_auto] gap-4 px-6 py-3 border-b border-outline-variant/10">
+              <div className="flex items-center">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected }}
+                  onChange={() => {}}
+                  onClick={toggleSelectAll}
+                  className="h-4 w-4 rounded border-outline-variant/40 text-primary accent-primary cursor-pointer"
+                />
+              </div>
               {['', 'Cliente', 'Número', 'Emisión', 'Vencimiento', 'Estado', 'Total'].map((h) => (
                 <span key={h} className="text-[0.6875rem] font-semibold text-on-surface-variant uppercase tracking-wider">
                   {h}
@@ -229,6 +288,7 @@ export default function QuoteListPage() {
               const initials = (q.customerName || '?').charAt(0).toUpperCase()
               const cfg      = statusConfig[q.status]
               const fullNum  = `${q.seriesCode}-${q.quoteNumber}`
+              const selected = selectedIds.has(q.id)
               return (
                 <motion.div
                   key={q.id}
@@ -236,8 +296,20 @@ export default function QuoteListPage() {
                   animate={{ opacity: 1 }}
                   transition={{ delay: i * 0.025 }}
                   onClick={() => navigate(`/quotes/${q.id}`)}
-                  className="grid grid-cols-[auto_2fr_1fr_1fr_1fr_auto_auto] gap-4 items-center px-6 py-3.5 hover:bg-surface-container-low cursor-pointer transition-colors border-b border-outline-variant/5 last:border-0"
+                  className={`grid grid-cols-[auto_auto_2fr_1fr_1fr_1fr_auto_auto] gap-4 items-center px-6 py-3.5 cursor-pointer transition-colors border-b border-outline-variant/5 last:border-0 ${
+                    selected
+                      ? 'bg-secondary-fixed/30 hover:bg-secondary-fixed/40'
+                      : 'hover:bg-surface-container-low'
+                  }`}
                 >
+                  <div className="flex items-center" onClick={(e) => toggleSelect(q.id, e)}>
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => {}}
+                      className="h-4 w-4 rounded border-outline-variant/40 text-primary accent-primary cursor-pointer"
+                    />
+                  </div>
                   <div className="h-8 w-8 rounded-full bg-secondary-fixed flex items-center justify-center text-on-secondary-fixed-variant text-xs font-bold flex-shrink-0">
                     {initials}
                   </div>
@@ -271,6 +343,46 @@ export default function QuoteListPage() {
           />
         </>
       )}
+
+      {/* Floating action bar */}
+      <AnimatePresence>
+        {selectedIds.size > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 24 }}
+            transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-3 rounded-2xl bg-on-surface text-surface shadow-[0_8px_32px_rgba(0,0,0,0.24)] whitespace-nowrap"
+          >
+            <span className="text-[13px] font-semibold text-surface/80 pl-1">
+              {selectedIds.size} {selectedIds.size === 1 ? 'seleccionado' : 'seleccionados'}
+            </span>
+
+            <div className="w-px h-5 bg-surface/20" />
+
+            <button
+              onClick={handleBulkPdf}
+              disabled={downloading}
+              className="flex items-center gap-1.5 h-8 px-3 rounded-xl bg-surface/10 hover:bg-surface/20 text-surface text-[13px] font-medium transition-colors disabled:opacity-50"
+            >
+              {downloading
+                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                : <FileDown className="h-3.5 w-3.5" />
+              }
+              PDF
+            </button>
+
+            <div className="w-px h-5 bg-surface/20" />
+
+            <button
+              onClick={() => setSelectedIds(new Set())}
+              className="h-7 w-7 rounded-xl flex items-center justify-center hover:bg-surface/20 transition-colors"
+            >
+              <X className="h-4 w-4 text-surface/70" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -327,6 +439,7 @@ function Skeleton() {
     <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5">
       {[...Array(5)].map((_, i) => (
         <div key={i} className="flex items-center gap-4 px-6 py-4 border-b border-outline-variant/5 last:border-0 animate-pulse">
+          <div className="h-4 w-4 bg-surface-container rounded flex-shrink-0" />
           <div className="h-8 w-8 bg-surface-container rounded-full flex-shrink-0" />
           <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[160px]" />
           <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[120px]" />

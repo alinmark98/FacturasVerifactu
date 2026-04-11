@@ -125,6 +125,7 @@ public sealed class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceC
             invoice.TotalTaxableBase, invoice.TotalTaxAmount, invoice.TotalAmount,
             invoice.Notes, invoice.RectifiedInvoiceId, invoice.RectificationReason,
             invoice.CreatedAt, lineDtos,
-            customer.Name, customer.TaxId);
+            customer.Name,        customer.TaxId,
+            customer.Address,     customer.PostalCode,   customer.City);
     }
 }

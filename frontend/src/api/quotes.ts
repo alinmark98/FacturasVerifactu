@@ -2,6 +2,23 @@ import { apiClient } from './client'
 import type { QuoteDetail, QuoteListResponse, CreateQuotePayload, UpdateQuotePayload } from '../types/quote.types'
 import { getLogoFromCache, saveLogoToCache, clearLogoCache } from '../utils/logoCache'
 
+export interface IssuerProfile {
+  id:           string
+  taxId:        string
+  name:         string
+  tradeName?:   string
+  address:      string
+  postalCode:   string
+  city:         string
+  provinceCode: string
+  countryCode:  string
+  email:        string
+  phone?:       string
+  iban?:        string
+}
+
+const _profileCache = new Map<string, IssuerProfile>()
+
 export interface ListQuotesParams {
   issuerId: string
   page?: number
@@ -86,5 +103,16 @@ export const issuerApi = {
     } else {
       clearLogoCache(issuerId)
     }
+  },
+
+  getProfile: async (issuerId: string): Promise<IssuerProfile> => {
+    if (_profileCache.has(issuerId)) return _profileCache.get(issuerId)!
+    const { data } = await apiClient.get(`/issuers/${issuerId}`)
+    _profileCache.set(issuerId, data)
+    return data
+  },
+
+  invalidateProfileCache: (issuerId: string): void => {
+    _profileCache.delete(issuerId)
   },
 }

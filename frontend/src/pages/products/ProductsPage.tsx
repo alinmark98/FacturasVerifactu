@@ -131,7 +131,7 @@ function ProductForm({
             <input
               list="unit-suggestions"
               placeholder="Unidad"
-              className="w-full h-[46px] px-3.5 rounded-xl border border-gray-200 bg-white text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
+              className="w-full h-10 px-3.5 rounded-lg border border-gray-200 bg-white text-sm text-gray-900 placeholder:text-gray-400 hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
               {...register('unit')}
             />
             <datalist id="unit-suggestions">
@@ -163,7 +163,7 @@ function ProductForm({
           </label>
           <select
             {...register('taxRate')}
-            className="w-full h-[46px] px-3.5 rounded-xl border border-gray-200 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
+            className="w-full h-10 px-3.5 rounded-lg border border-gray-200 bg-white text-sm text-gray-900 hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
           >
             {VAT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>{o.label}</option>
@@ -434,20 +434,20 @@ export default function ProductsPage() {
               </div>
 
               {/* Price */}
-              <div className="text-right">
+              <div className="flex items-center justify-end gap-0.5">
                 <span className="text-[13.5px] font-semibold text-gray-900 tabular-nums">
                   {formatEuro(p.unitPrice)}
                 </span>
-                <span className="text-[11px] text-gray-400 ml-1">/{p.unit}</span>
+                <span className="text-[11px] text-gray-400">/{p.unit}</span>
               </div>
 
               {/* Tax badge */}
-              <div className="text-right hidden sm:block">
+              <div className="hidden sm:flex items-center justify-end">
                 <TaxBadge rate={p.taxRate} />
               </div>
 
               {/* Discount */}
-              <div className="text-right hidden sm:block">
+              <div className="hidden sm:flex items-center justify-end">
                 {p.discountRate > 0
                   ? <span className="text-[13px] text-gray-600">{p.discountRate}%</span>
                   : <span className="text-[13px] text-gray-300">—</span>

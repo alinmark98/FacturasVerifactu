@@ -70,6 +70,9 @@ export interface InvoiceDetail {
   lines: InvoiceLineSummary[]
   customerName: string
   customerTaxId: string
+  customerAddress:    string
+  customerPostalCode: string
+  customerCity:       string
 }
 
 // Matches backend PaginatedInvoicesDto

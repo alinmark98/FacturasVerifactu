@@ -23,7 +23,10 @@ public record InvoiceDto(
     DateTimeOffset              CreatedAt,
     IReadOnlyList<InvoiceLineDto> Lines,
     string                      CustomerName,
-    string                      CustomerTaxId);
+    string                      CustomerTaxId,
+    string                      CustomerAddress,
+    string                      CustomerPostalCode,
+    string                      CustomerCity);
 
 public record CreateInvoiceDto(
     Guid                              IssuerId,

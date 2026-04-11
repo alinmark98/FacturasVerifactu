@@ -13,30 +13,36 @@ public sealed class SubmitInvoiceToAEATCommandHandler
 {
     private readonly IInvoiceRepository       _invoices;
     private readonly IInvoiceRecordRepository _records;
+    private readonly IInvoiceSeriesRepository _series;
     private readonly IIssuerRepository        _issuers;
     private readonly IAuditLogRepository      _auditLogs;
     private readonly IFacturaeXmlService      _facturaeXml;
     private readonly IAEATService             _aeatService;
     private readonly ICertificateStore        _certificates;
+    private readonly IHashService             _hashService;
     private readonly IUnitOfWork              _uow;
 
     public SubmitInvoiceToAEATCommandHandler(
         IInvoiceRepository       invoices,
         IInvoiceRecordRepository records,
+        IInvoiceSeriesRepository series,
         IIssuerRepository        issuers,
         IAuditLogRepository      auditLogs,
         IFacturaeXmlService      facturaeXml,
         IAEATService             aeatService,
         ICertificateStore        certificates,
+        IHashService             hashService,
         IUnitOfWork              uow)
     {
         _invoices     = invoices;
         _records      = records;
+        _series       = series;
         _issuers      = issuers;
         _auditLogs    = auditLogs;
         _facturaeXml  = facturaeXml;
         _aeatService  = aeatService;
         _certificates = certificates;
+        _hashService  = hashService;
         _uow          = uow;
     }
 
@@ -57,9 +63,17 @@ public sealed class SubmitInvoiceToAEATCommandHandler
         var pendingRecord  = invoiceRecords
             .Where(r => r.RecordType == RecordType.Alta && r.SubmissionState == SubmissionState.Pending)
             .OrderByDescending(r => r.SequenceNumber)
-            .FirstOrDefault()
-            ?? throw new DomainException("RECORD_NOT_FOUND",
-                "No pending Alta record found for this invoice.");
+            .FirstOrDefault();
+
+        // No pending record found — two scenarios:
+        //   1. Legacy invoice issued before VeriFactu ledger was implemented (no record at all)
+        //   2. Resubmission after AEAT rejected the previous attempt (old record is Rejected)
+        // Solution: create a new Pending Alta record on-the-fly so submission can proceed.
+        if (pendingRecord is null)
+        {
+            pendingRecord = await _uow.ExecuteInTransactionAsync(
+                () => CreateAltaRecordAsync(invoice, issuer, command.UserId, ct), ct);
+        }
 
         // ── Resolve the issuer's FNMT certificate ─────────────────────────────
         // Priority: encrypted DB blob (uploaded via UI) → OS cert store (manual install)
@@ -116,5 +130,96 @@ public sealed class SubmitInvoiceToAEATCommandHandler
             pendingRecord.SubmissionState, pendingRecord.SubmittedAt,
             pendingRecord.AcknowledgedAt, pendingRecord.AEATCsv,
             pendingRecord.CreatedAt);
+    }
+
+    /// <summary>
+    /// Creates and persists a new Pending Alta record for an invoice that has none.
+    /// Called when submitting a legacy invoice (issued before VeriFactu ledger existed)
+    /// or when resubmitting after a previous AEAT rejection.
+    ///
+    /// MUST be called inside an active database transaction (required by
+    /// AcquireNextVeriFactuSequenceWithPreviousHashAsync).
+    /// </summary>
+    private async Task<InvoiceRecord> CreateAltaRecordAsync(
+        Invoice invoice, Issuer issuer, string userId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        var (sequenceNumber, previousHash, prevContentJson) =
+            await _series.AcquireNextVeriFactuSequenceWithPreviousHashAsync(invoice.IssuerId, ct);
+
+        var contentHash = _hashService.ComputeInvoiceHash(
+            issuerTaxId:         issuer.TaxId,
+            invoiceNumber:       invoice.InvoiceNumber,
+            issueDate:           invoice.IssueDate,
+            invoiceType:         invoice.InvoiceType.ToString(),
+            totalTaxAmount:      invoice.TotalTaxAmount,
+            totalAmount:         invoice.TotalAmount,
+            previousHash:        previousHash,
+            generationTimestamp: now);
+
+        var vatGroups = invoice.Lines
+            .GroupBy(l => l.TaxRate)
+            .OrderBy(g => g.Key)
+            .Select(g => new
+            {
+                TaxRate    = g.Key,
+                BaseAmount = Math.Round(g.Sum(l => l.TaxableBase), 2, MidpointRounding.AwayFromZero),
+                TaxAmount  = Math.Round(g.Sum(l => l.TaxAmount),   2, MidpointRounding.AwayFromZero)
+            })
+            .ToList();
+
+        string? prevInvoiceNumber = null;
+        string? prevIssueDate     = null;
+        if (prevContentJson is not null)
+        {
+            try
+            {
+                var prevC = JsonSerializer.Deserialize<JsonElement>(prevContentJson);
+                prevInvoiceNumber = prevC.TryGetProperty("InvoiceNumber", out var pn) ? pn.GetString() : null;
+                prevIssueDate     = prevC.TryGetProperty("IssueDate",     out var pd) ? pd.GetString() : null;
+            }
+            catch { /* non-critical — chain uses Huella as fallback */ }
+        }
+
+        var contentJson = JsonSerializer.Serialize(new
+        {
+            invoice.InvoiceNumber,
+            invoice.SeriesCode,
+            InvoiceType          = invoice.InvoiceType.ToString(),
+            IssueDate            = invoice.IssueDate.ToString("O"),
+            IssuerTaxId          = issuer.TaxId,
+            IssuerName           = issuer.Name,
+            CustomerTaxId        = invoice.Customer?.TaxId ?? "",
+            CustomerName         = invoice.Customer?.Name  ?? "",
+            DescripcionOperacion = !string.IsNullOrWhiteSpace(invoice.Notes)
+                                   ? invoice.Notes
+                                   : $"Factura {invoice.InvoiceType} {invoice.InvoiceNumber}",
+            invoice.TotalTaxableBase,
+            invoice.TotalTaxAmount,
+            invoice.TotalAmount,
+            invoice.CurrencyCode,
+            VatGroups            = vatGroups,
+            GenerationTimestamp  = now.ToString("O"),
+            PreviousInvoiceNumber = prevInvoiceNumber,
+            PreviousIssuerTaxId   = issuer.TaxId,
+            PreviousIssueDate     = prevIssueDate,
+        });
+
+        var record = InvoiceRecord.Create(
+            invoice.IssuerId,
+            invoice.Id,
+            RecordType.Alta,
+            sequenceNumber,
+            contentHash,
+            previousHash,
+            contentJson,
+            userId,
+            invoice.IssueDate);
+
+        await _records.AddAsync(record, ct);
+        await _uow.SaveChangesAsync(ct);
+
+        return record;
     }
 }

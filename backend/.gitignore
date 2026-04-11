@@ -8,6 +8,7 @@ obj/
 *.swp
 
 ## Secrets — NEVER commit these
+appsettings.Development.json
 appsettings.Production.json
 appsettings.Staging.json
 secrets.json

@@ -1,0 +1,47 @@
+{
+  "ConnectionStrings": {
+    "DefaultConnection": "Host=localhost;Port=5432;Database=facturas_dev;Username=postgres;Password=TU_PASSWORD_LOCAL;Include Error Detail=true"
+  },
+
+  "Jwt": {
+    "Key": "GENERA_CON__openssl_rand_-base64_32__minimo_32_caracteres",
+    "Issuer": "https://localhost:49266",
+    "Audience": "https://localhost:5173",
+    "ExpiryMinutes": 480
+  },
+
+  "AEAT": {
+    "BaseUrl": "https://prewww10.aeat.es/wlpl/TIKE-FACT/ws/SistemaFacturacion/VerifactuSOAP",
+    "CertificateThumbprint": "",
+    "TimeoutSeconds": 60,
+    "Environment": "Testing",
+    "SoftwareNif":     "PENDIENTE-NIF-FABRICANTE",
+    "SoftwareName":    "FacturasApp-Dev",
+    "SoftwareVersion": "1.0.0-dev"
+  },
+
+  "Features": {
+    "DemoAccount":  true,
+    "DemoEmail":    "demo@empresa.es",
+    "DemoPassword": "ELIGE_UNA_PASSWORD_DEMO_LOCAL"
+  },
+
+  // SMTP local para desarrollo — usar Mailhog (docker run -p 1025:1025 -p 8025:8025 mailhog/mailhog)
+  "Smtp": {
+    "Host":   "localhost",
+    "Port":   1025,
+    "UseSsl": false,
+    "From":   "noreply@facturas.dev"
+  },
+
+  "AppName": "Facturas (Dev)",
+  "AllowedHosts": "localhost",
+
+  "Cors": {
+    "AllowedOrigins": [
+      "http://localhost:5173",
+      "http://localhost:3000",
+      "https://localhost:5173"
+    ]
+  }
+}

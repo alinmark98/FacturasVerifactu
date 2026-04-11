@@ -92,6 +92,14 @@ namespace Facturas.Infrastructure.Migrations
                     .HasColumnType("timestamptz")
                     .HasColumnName("refresh_token_expires_at");
 
+                b.Property<string>("PasswordResetTokenHash")
+                    .HasMaxLength(64)
+                    .HasColumnName("password_reset_token_hash");
+
+                b.Property<DateTimeOffset?>("PasswordResetTokenExpiresAt")
+                    .HasColumnType("timestamptz")
+                    .HasColumnName("password_reset_token_expires_at");
+
                 b.Property<string>("CertificateThumbprint")
                     .HasMaxLength(200)
                     .HasColumnName("certificate_thumbprint");
@@ -128,6 +136,80 @@ namespace Facturas.Infrastructure.Migrations
                     .HasDatabaseName("ix_issuers_is_active");
 
                 b.ToTable("issuers", "public");
+            });
+
+            // ── Product ───────────────────────────────────────────────────────────
+            modelBuilder.Entity("Facturas.Domain.Entities.Product", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id")
+                    .ValueGeneratedNever();
+
+                b.Property<Guid>("IssuerId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("issuer_id");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(250)
+                    .HasColumnName("name");
+
+                b.Property<string?>("Description")
+                    .HasMaxLength(500)
+                    .HasColumnName("description");
+
+                b.Property<string?>("Sku")
+                    .HasMaxLength(100)
+                    .HasColumnName("sku");
+
+                b.Property<decimal>("UnitPrice")
+                    .HasColumnType("numeric(18,4)")
+                    .HasColumnName("unit_price");
+
+                b.Property<string>("Unit")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasDefaultValue("Unidad")
+                    .HasColumnName("unit");
+
+                b.Property<int>("TaxType")
+                    .HasColumnName("tax_type");
+
+                b.Property<decimal>("TaxRate")
+                    .HasColumnType("numeric(5,2)")
+                    .HasColumnName("tax_rate");
+
+                b.Property<decimal>("DiscountRate")
+                    .HasColumnType("numeric(5,2)")
+                    .HasDefaultValue(0m)
+                    .HasColumnName("discount_rate");
+
+                b.Property<bool>("IsActive")
+                    .IsRequired()
+                    .HasDefaultValue(true)
+                    .HasColumnName("is_active");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .IsRequired()
+                    .HasColumnType("timestamptz")
+                    .HasColumnName("created_at");
+
+                b.HasKey("Id").HasName("pk_products");
+
+                b.HasIndex("IssuerId").HasDatabaseName("ix_products_issuer_id");
+                b.HasIndex("IssuerId", "IsActive").HasDatabaseName("ix_products_issuer_is_active");
+                b.HasIndex("IssuerId", "Sku")
+                    .HasDatabaseName("ix_products_issuer_sku")
+                    .HasFilter("sku IS NOT NULL");
+
+                b.ToTable("products", "public");
+
+                b.HasOne("Facturas.Domain.Entities.Issuer", "Issuer")
+                    .WithMany()
+                    .HasForeignKey("IssuerId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
             // ── Customer ──────────────────────────────────────────────────────────
@@ -296,6 +378,10 @@ namespace Facturas.Infrastructure.Migrations
                     .HasMaxLength(500)
                     .HasColumnName("rectification_reason");
 
+                b.Property<string>("RectificationMethod")
+                    .HasMaxLength(20)
+                    .HasColumnName("rectification_method");
+
                 b.Property<DateTimeOffset>("RetainUntil")
                     .IsRequired()
                     .HasColumnType("timestamptz")
@@ -308,9 +394,9 @@ namespace Facturas.Infrastructure.Migrations
 
                 b.HasKey("Id").HasName("pk_invoices");
 
-                b.HasIndex(new[] { "IssuerId", "InvoiceNumber" })
+                b.HasIndex(new[] { "IssuerId", "SeriesCode", "InvoiceNumber" })
                     .IsUnique()
-                    .HasDatabaseName("ix_invoices_issuer_number");
+                    .HasDatabaseName("ix_invoices_issuer_series_number");
 
                 b.HasIndex("IssuerId")
                     .HasDatabaseName("ix_invoices_issuer_id");

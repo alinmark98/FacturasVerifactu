@@ -1,9 +1,11 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
-import { useAuthStore } from './store/authStore'
+import { useAuthStore, isSuperAdmin } from './store/authStore'
 import SessionInitializer from './components/auth/SessionInitializer'
 import AppShell from './components/layout/AppShell'
 import LoginPage from './pages/auth/LoginPage'
 import RegisterPage from './pages/auth/RegisterPage'
+import ForgotPasswordPage from './pages/auth/ForgotPasswordPage'
+import ResetPasswordPage from './pages/auth/ResetPasswordPage'
 import DashboardPage from './pages/dashboard/DashboardPage'
 import InvoiceListPage from './pages/invoices/InvoiceListPage'
 import InvoiceCreatePage from './pages/invoices/InvoiceCreatePage'
@@ -11,14 +13,39 @@ import InvoiceDetailPage from './pages/invoices/InvoiceDetailPage'
 import CounterpartyListPage from './pages/counterparties/CounterpartyListPage'
 import VeriFactuLedgerPage from './pages/verifactu/VeriFactuLedgerPage'
 import TenantSettingsPage from './pages/settings/TenantSettingsPage'
+import ProductsPage from './pages/products/ProductsPage'
 import QuoteListPage from './pages/quotes/QuoteListPage'
 import QuoteCreatePage from './pages/quotes/QuoteCreatePage'
 import QuoteDetailPage from './pages/quotes/QuoteDetailPage'
 import QuoteEditPage from './pages/quotes/QuoteEditPage'
+import TermsPage from './pages/legal/TermsPage'
+import PrivacyPage from './pages/legal/PrivacyPage'
+import AdminLayout from './pages/admin/AdminLayout'
+import AdminDashboardPage from './pages/admin/AdminDashboardPage'
+import AdminIssuersPage from './pages/admin/AdminIssuersPage'
+import AdminIssuerDetailPage from './pages/admin/AdminIssuerDetailPage'
+import AdminAuditLogPage from './pages/admin/AdminAuditLogPage'
+import AdminSecurityEventsPage from './pages/admin/AdminSecurityEventsPage'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   return isAuthenticated ? <>{children}</> : <Navigate to="/login" replace />
+}
+
+/** Blocks regular tenants from the admin area. SuperAdmins cannot access the tenant UI. */
+function AdminRoute({ children }: { children: React.ReactNode }) {
+  const user = useAuthStore((s) => s.user)
+  if (!user) return <Navigate to="/login" replace />
+  if (!isSuperAdmin(user)) return <Navigate to="/dashboard" replace />
+  return <>{children}</>
+}
+
+/** Prevents SuperAdmins from accessing the regular tenant UI. */
+function TenantRoute({ children }: { children: React.ReactNode }) {
+  const user = useAuthStore((s) => s.user)
+  if (!user) return <Navigate to="/login" replace />
+  if (isSuperAdmin(user)) return <Navigate to="/admin" replace />
+  return <>{children}</>
 }
 
 export default function App() {
@@ -27,13 +54,34 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/terms" element={<TermsPage />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
 
+      {/* ── Admin panel (SuperAdmin only) ─────────────────────────── */}
+      <Route
+        path="/admin"
+        element={
+          <AdminRoute>
+            <AdminLayout />
+          </AdminRoute>
+        }
+      >
+        <Route index element={<AdminDashboardPage />} />
+        <Route path="issuers" element={<AdminIssuersPage />} />
+        <Route path="issuers/:id" element={<AdminIssuerDetailPage />} />
+        <Route path="audit" element={<AdminAuditLogPage />} />
+        <Route path="security" element={<AdminSecurityEventsPage />} />
+      </Route>
+
+      {/* ── Tenant app (regular users only) ──────────────────────── */}
       <Route
         path="/"
         element={
-          <ProtectedRoute>
+          <TenantRoute>
             <AppShell />
-          </ProtectedRoute>
+          </TenantRoute>
         }
       >
         <Route index element={<Navigate to="/dashboard" replace />} />
@@ -46,6 +94,7 @@ export default function App() {
         <Route path="quotes/:id" element={<QuoteDetailPage />} />
         <Route path="quotes/:id/edit" element={<QuoteEditPage />} />
         <Route path="counterparties" element={<CounterpartyListPage />} />
+        <Route path="products" element={<ProductsPage />} />
         <Route path="verifactu" element={<VeriFactuLedgerPage />} />
         <Route path="settings" element={<TenantSettingsPage />} />
       </Route>

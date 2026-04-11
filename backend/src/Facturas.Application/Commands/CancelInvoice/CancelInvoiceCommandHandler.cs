@@ -65,10 +65,12 @@ public sealed class CancelInvoiceCommandHandler : IRequestHandler<CancelInvoiceC
         // ── Transaction wrapped in execution strategy ─────────────────────────
         return await _uow.ExecuteInTransactionAsync(async () =>
         {
-            var now            = DateTimeOffset.UtcNow;
-            var latestRecord   = await _records.GetLatestByIssuerAsync(invoice.IssuerId, ct);
-            var previousHash   = latestRecord?.ContentHash ?? string.Empty;
-            var sequenceNumber = await _series.AcquireNextVeriFactuSequenceAsync(invoice.IssuerId, ct);
+            var now = DateTimeOffset.UtcNow;
+
+            // ── Acquire VeriFactu sequence number + previous hash (atomic, concurrent-safe) ──
+            // CONC-002 FIX: Uses pg_advisory_xact_lock to serialize hash chain operations.
+            var (sequenceNumber, previousHash, prevContentJson) =
+                await _series.AcquireNextVeriFactuSequenceWithPreviousHashAsync(invoice.IssuerId, ct);
 
             var contentHash = _hashService.ComputeInvoiceHash(
                 issuerTaxId:         issuer.TaxId,
@@ -80,14 +82,14 @@ public sealed class CancelInvoiceCommandHandler : IRequestHandler<CancelInvoiceC
                 previousHash:        previousHash,
                 generationTimestamp: now);
 
-            // ── Datos del registro anterior para Encadenamiento SOAP (RD 1007/2023 Anexo I §3) ──
+            // ── Datos del registro anterior para Encadenamiento SOAP ──────────
             string? prevInvoiceNumber = null;
             string? prevIssueDate     = null;
-            if (latestRecord is not null)
+            if (prevContentJson is not null)
             {
                 try
                 {
-                    var prevC = JsonSerializer.Deserialize<JsonElement>(latestRecord.ContentJson);
+                    var prevC = JsonSerializer.Deserialize<JsonElement>(prevContentJson);
                     prevInvoiceNumber = prevC.TryGetProperty("InvoiceNumber", out var pn) ? pn.GetString() : null;
                     prevIssueDate     = prevC.TryGetProperty("IssueDate",     out var pd) ? pd.GetString() : null;
                 }
@@ -118,7 +120,8 @@ public sealed class CancelInvoiceCommandHandler : IRequestHandler<CancelInvoiceC
                 contentHash,
                 previousHash,
                 contentJson,
-                command.UserId);
+                command.UserId,
+                invoice.IssueDate);
 
             await _records.AddAsync(record, ct);
 

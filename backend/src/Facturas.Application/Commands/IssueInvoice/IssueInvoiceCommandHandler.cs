@@ -60,14 +60,41 @@ public sealed class IssueInvoiceCommandHandler
             // Transition state: Draft → Issued
             invoice.MarkAsIssued();
 
-            // ── Acquire VeriFactu sequence number (atomic, concurrent-safe) ───
-            var sequenceNumber = await _series.AcquireNextVeriFactuSequenceAsync(invoice.IssuerId, ct);
+            // ── Auto-cancelar la factura original al emitir una rectificativa ──
+            // RD 1007/2023: la rectificativa anula fiscalmente la original.
+            // La marcamos Cancelled para que no compute en totales ni en pendientes.
+            var isRectificative = invoice.InvoiceType is InvoiceType.R1 or InvoiceType.R2
+                or InvoiceType.R3 or InvoiceType.R4 or InvoiceType.R5;
+
+            if (isRectificative && invoice.RectifiedInvoiceId.HasValue)
+            {
+                var original = await _invoices.GetByIdAsync(invoice.RectifiedInvoiceId.Value, ct);
+                if (original is not null && original.Status != InvoiceStatus.Cancelled)
+                {
+                    original.Cancel();
+
+                    var auditOriginal = AuditLog.Create(
+                        "Invoice", original.Id, "INVOICE_CANCELLED_BY_RECTIFICATION",
+                        command.UserId, command.UserEmail,
+                        JsonSerializer.Serialize(new
+                        {
+                            RectificativeId     = invoice.Id,
+                            RectificativeNumber = $"{invoice.SeriesCode}-{invoice.InvoiceNumber}",
+                        }),
+                        command.IpAddress);
+                    await _auditLogs.AddAsync(auditOriginal, ct);
+                }
+            }
+
+            // ── Acquire VeriFactu sequence number + previous hash (atomic, concurrent-safe) ──
+            // CONC-001 FIX: Uses pg_advisory_xact_lock to serialize hash chain operations
+            // per issuer. Replaces the previous two-step (GetLatestByIssuerAsync +
+            // AcquireNextVeriFactuSequenceAsync) that had a race condition under concurrency.
+            var now = DateTimeOffset.UtcNow;
+            var (sequenceNumber, previousHash, prevContentJson) =
+                await _series.AcquireNextVeriFactuSequenceWithPreviousHashAsync(invoice.IssuerId, ct);
 
             // ── Build hash chain ──────────────────────────────────────────────
-            var now          = DateTimeOffset.UtcNow;
-            var latestRecord = await _records.GetLatestByIssuerAsync(invoice.IssuerId, ct);
-            var previousHash = latestRecord?.ContentHash ?? string.Empty;
-
             var contentHash = _hashService.ComputeInvoiceHash(
                 issuerTaxId:         issuer.TaxId,
                 invoiceNumber:       invoice.InvoiceNumber,
@@ -91,13 +118,15 @@ public sealed class IssueInvoiceCommandHandler
                 .ToList();
 
             // ── Datos del registro anterior para Encadenamiento SOAP (RD 1007/2023 Anexo I §3) ──
+            // CONC-001 FIX: prevContentJson now comes from the atomic acquisition above —
+            // no separate GetLatestByIssuerAsync call needed.
             string? prevInvoiceNumber = null;
             string? prevIssueDate     = null;
-            if (latestRecord is not null)
+            if (prevContentJson is not null)
             {
                 try
                 {
-                    var prevC = JsonSerializer.Deserialize<JsonElement>(latestRecord.ContentJson);
+                    var prevC = JsonSerializer.Deserialize<JsonElement>(prevContentJson);
                     prevInvoiceNumber = prevC.TryGetProperty("InvoiceNumber", out var pn) ? pn.GetString() : null;
                     prevIssueDate     = prevC.TryGetProperty("IssueDate",     out var pd) ? pd.GetString() : null;
                 }
@@ -138,7 +167,8 @@ public sealed class IssueInvoiceCommandHandler
                 contentHash,
                 previousHash,
                 contentJson,
-                command.UserId);
+                command.UserId,
+                invoice.IssueDate);
 
             await _records.AddAsync(record, ct);
 

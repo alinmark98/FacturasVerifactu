@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using Facturas.Application.Interfaces;
@@ -13,26 +14,39 @@ namespace Facturas.Infrastructure.Services;
 /// Worker que implementa el patrón outbox para el envío a VeriFactu/AEAT.
 ///
 /// CUMPLIMIENTO: RD 1007/2023 Art. 12 — el sistema debe garantizar el envío
-/// de todos los registros de facturación a la AEAT. Los registros con estado
-/// Pending son procesados automáticamente cada 5 minutos, de forma que ningún
-/// registro quede huérfano aunque el servidor se reinicie entre operaciones.
+/// de todos los registros de facturación a la AEAT.
 ///
-/// Nota sobre concurrencia: si hay varias instancias del servicio corriendo
-/// (horizontal scaling), pueden procesarse el mismo registro en paralelo.
-/// La máquina de estados de InvoiceRecord y el guard del DbContext previenen
-/// dobles envíos — el segundo SaveChanges fallará con RECORD_INVALID_STATE.
+/// FIXES aplicados en esta versión:
+///   AEAT-001: _inFlight ConcurrentDictionary previene que múltiples threads del
+///             mismo proceso procesen el mismo registro en paralelo.
+///   AEAT-002: AceptadoConErrores ahora llama a MarkAcceptedWithWarnings en lugar
+///             de MarkAccepted, propagando el estado correcto.
+///   LOG-001:  SaveChanges se reintenta hasta 3 veces antes de dar por fallido,
+///             reduciendo el riesgo de doble envío a AEAT por error transitorio de DB.
 /// </summary>
 public sealed class VeriFactuSubmissionWorker : BackgroundService
 {
     // IAEATService e ICertificateStore son singleton — se inyectan directamente.
     // Los repositorios y UoW son scoped — se resuelven por iteración.
-    private readonly IServiceScopeFactory                     _scopeFactory;
-    private readonly IAEATService                             _aeatService;
-    private readonly ICertificateStore                        _certificates;
-    private readonly ILogger<VeriFactuSubmissionWorker>       _logger;
+    private readonly IServiceScopeFactory               _scopeFactory;
+    private readonly IAEATService                       _aeatService;
+    private readonly ICertificateStore                  _certificates;
+    private readonly ILogger<VeriFactuSubmissionWorker> _logger;
 
-    private static readonly TimeSpan StartupDelay  = TimeSpan.FromSeconds(30);
+    // AEAT-001 FIX: tracks records currently being processed by any thread in this
+    // process instance. Prevents duplicate AEAT submissions from parallel threads
+    // within the same process when the polling interval is shorter than processing time.
+    private static readonly ConcurrentDictionary<Guid, byte> _inFlight = new();
+
+    private static readonly TimeSpan StartupDelay    = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan PollingInterval = TimeSpan.FromMinutes(5);
+
+    // Retry con backoff exponencial (RD 1007/2023 Art. 12 — garantizar el envío)
+    private static readonly int      MaxRetries      = 5;
+    private static readonly TimeSpan RetryBaseDelay  = TimeSpan.FromSeconds(30);
+
+    // LOG-001 FIX: max retries for persisting the final submission state to DB.
+    private const int MaxSaveRetries = 3;
 
     public VeriFactuSubmissionWorker(
         IServiceScopeFactory                scopeFactory,
@@ -48,7 +62,6 @@ public sealed class VeriFactuSubmissionWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Breve espera al arrancar para que la BD esté disponible y las migraciones aplicadas.
         _logger.LogInformation("VeriFactu submission worker iniciado. Esperando {Delay}s...",
             StartupDelay.TotalSeconds);
 
@@ -77,7 +90,7 @@ public sealed class VeriFactuSubmissionWorker : BackgroundService
 
     private async Task ProcessPendingRecordsAsync(CancellationToken ct)
     {
-        await using var scope = _scopeFactory.CreateAsyncScope();
+        await using var scope   = _scopeFactory.CreateAsyncScope();
         var records = scope.ServiceProvider.GetRequiredService<IInvoiceRecordRepository>();
         var issuers = scope.ServiceProvider.GetRequiredService<IIssuerRepository>();
         var uow     = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -106,53 +119,135 @@ public sealed class VeriFactuSubmissionWorker : BackgroundService
         IUnitOfWork           uow,
         CancellationToken     ct)
     {
+        // AEAT-001 FIX: Prevent multiple threads within this process from
+        // processing the same record simultaneously.
+        if (!_inFlight.TryAdd(record.Id, 0))
+        {
+            _logger.LogDebug(
+                "VeriFactu worker: registro {Id} ya está en proceso en este servidor — ignorando.",
+                record.Id);
+            return;
+        }
+
         try
         {
-            var cert = await ResolveCertificateAsync(record.IssuerId, issuers, ct);
+            await SubmitRecordCoreAsync(record, issuers, uow, ct);
+        }
+        finally
+        {
+            _inFlight.TryRemove(record.Id, out _);
+        }
+    }
 
-            record.MarkSubmitted(DateTimeOffset.UtcNow);
+    private async Task SubmitRecordCoreAsync(
+        InvoiceRecord         record,
+        IIssuerRepository     issuers,
+        IUnitOfWork           uow,
+        CancellationToken     ct)
+    {
+        var cert = await ResolveCertificateAsync(record.IssuerId, issuers, ct);
 
-            var result = record.RecordType == RecordType.Alta
-                ? await _aeatService.SubmitAltaAsync(record, cert, ct)
-                : await _aeatService.SubmitAnulacionAsync(record, cert, ct);
+        // Estrategia de retry para errores transitorios (red, timeout AEAT).
+        Exception? lastException = null;
+        AEATSubmissionResult? result = null;
 
-            var now = DateTimeOffset.UtcNow;
+        for (var attempt = 1; attempt <= MaxRetries; attempt++)
+        {
+            try
+            {
+                result = record.RecordType == RecordType.Alta
+                    ? await _aeatService.SubmitAltaAsync(record, cert, ct)
+                    : await _aeatService.SubmitAnulacionAsync(record, cert, ct);
 
-            if (result.Success)
+                lastException = null;
+                break;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                lastException = ex;
+                if (attempt < MaxRetries)
+                {
+                    var delay = TimeSpan.FromSeconds(
+                        RetryBaseDelay.TotalSeconds * Math.Pow(2, attempt - 1));
+                    _logger.LogWarning(ex,
+                        "VeriFactu worker: fallo transitorio al enviar registro {Id} " +
+                        "(intento {Attempt}/{Max}). Reintentando en {Delay}s.",
+                        record.Id, attempt, MaxRetries, delay.TotalSeconds);
+                    await Task.Delay(delay, ct);
+                }
+            }
+        }
+
+        // Actualizar estado y persistir con reintentos
+        var now = DateTimeOffset.UtcNow;
+        record.MarkSubmitted(now);
+
+        if (lastException is not null)
+        {
+            _logger.LogError(lastException,
+                "VeriFactu worker: registro {Id} falló en {Max} intentos. Marcando como Error.",
+                record.Id, MaxRetries);
+            record.MarkError(JsonSerializer.Serialize(new
+            {
+                Error     = lastException.Message,
+                Attempts  = MaxRetries,
+                Timestamp = now
+            }));
+        }
+        else if (result!.Success)
+        {
+            // AEAT-002 FIX: distinguish Correcto vs AceptadoConErrores.
+            if (result.Estado == "AceptadoConErrores")
+            {
+                record.MarkAcceptedWithWarnings(result.Csv!, result.ResponseJson, now);
+                _logger.LogWarning(
+                    "VeriFactu worker: registro {Id} aceptado CON ADVERTENCIAS por AEAT (CSV: {Csv}). " +
+                    "Revisar la respuesta AEAT para corregir los errores indicados.",
+                    record.Id, result.Csv);
+            }
+            else
             {
                 record.MarkAccepted(result.Csv!, result.ResponseJson, now);
                 _logger.LogInformation(
                     "VeriFactu worker: registro {Id} aceptado por AEAT (CSV: {Csv}).",
                     record.Id, result.Csv);
             }
-            else
-            {
-                record.MarkRejected(result.ResponseJson, now);
-                _logger.LogWarning(
-                    "VeriFactu worker: registro {Id} rechazado por AEAT. Errores: {Errors}",
-                    record.Id, string.Join("; ", result.Errors));
-            }
-
-            await uow.SaveChangesAsync(ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        else
         {
-            _logger.LogError(ex,
-                "VeriFactu worker: fallo al enviar registro {Id}. Marcando como Error.", record.Id);
+            record.MarkRejected(result.ResponseJson, now);
+            _logger.LogWarning(
+                "VeriFactu worker: registro {Id} rechazado por AEAT. Errores: {Errors}",
+                record.Id, string.Join("; ", result.Errors));
+        }
 
+        // LOG-001 FIX: Retry SaveChanges up to MaxSaveRetries times for transient DB errors.
+        // Without retries, a single DB failure after a successful AEAT call would leave the
+        // record in Pending state, causing a re-submission to AEAT on the next poll cycle.
+        var saved = false;
+        for (var saveAttempt = 1; saveAttempt <= MaxSaveRetries && !saved; saveAttempt++)
+        {
             try
             {
-                record.MarkError(JsonSerializer.Serialize(new
-                {
-                    Error     = ex.Message,
-                    Timestamp = DateTimeOffset.UtcNow
-                }));
                 await uow.SaveChangesAsync(ct);
+                saved = true;
             }
-            catch (Exception saveEx)
+            catch (Exception saveEx) when (saveEx is not OperationCanceledException
+                                                && saveAttempt < MaxSaveRetries)
+            {
+                _logger.LogWarning(saveEx,
+                    "VeriFactu worker: fallo al persistir estado del registro {Id} " +
+                    "(intento {Attempt}/{Max}). Reintentando en {Delay}s.",
+                    record.Id, saveAttempt, MaxSaveRetries, saveAttempt * 2);
+                await Task.Delay(TimeSpan.FromSeconds(saveAttempt * 2), ct);
+            }
+            catch (Exception saveEx) when (saveEx is not OperationCanceledException)
             {
                 _logger.LogError(saveEx,
-                    "VeriFactu worker: no se pudo persistir el estado Error para registro {Id}.", record.Id);
+                    "VeriFactu worker: no se pudo persistir el estado final para registro {Id} " +
+                    "tras {Max} intentos. El registro quedará como Pending y será reintentado " +
+                    "en el siguiente ciclo de polling.",
+                    record.Id, MaxSaveRetries);
             }
         }
     }
@@ -173,6 +268,6 @@ public sealed class VeriFactuSubmissionWorker : BackgroundService
         if (!string.IsNullOrWhiteSpace(issuer.CertificateThumbprint))
             return _certificates.GetByThumbprint(issuer.CertificateThumbprint);
 
-        return null; // Sin certificado — solo válido en entorno de pruebas AEAT
+        return null;
     }
 }

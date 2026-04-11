@@ -13,15 +13,6 @@ public interface IHashService
     /// The input fields are deterministically serialized per the AEAT specification
     /// before hashing.
     /// </summary>
-    /// <param name="issuerTaxId">NIF/CIF of the issuer.</param>
-    /// <param name="invoiceNumber">Full invoice number (series+number).</param>
-    /// <param name="issueDate">Invoice issue date.</param>
-    /// <param name="invoiceType">Invoice type code (F1, R1, etc.).</param>
-    /// <param name="totalTaxAmount">Total tax amount (CuotaTotal).</param>
-    /// <param name="totalAmount">Total invoice amount (ImporteTotal).</param>
-    /// <param name="previousHash">Fingerprint of the previous record; empty string if first.</param>
-    /// <param name="generationTimestamp">Timestamp of record creation.</param>
-    /// <returns>Uppercase hex-encoded SHA-256 digest.</returns>
     string ComputeInvoiceHash(
         string issuerTaxId,
         string invoiceNumber,
@@ -35,6 +26,22 @@ public interface IHashService
     /// <summary>Computes SHA-256 over an arbitrary UTF-8 string.</summary>
     string ComputeSha256(string input);
 
-    /// <summary>Verifies that the hash chain from a list of records is intact.</summary>
+    /// <summary>
+    /// Verifies both the chain linkage AND the content integrity of each record.
+    ///
+    /// VF-001 FIX: In addition to checking that PreviousHash[i] == ContentHash[i-1],
+    /// this method now recomputes ContentHash from the fields stored in ContentJson
+    /// and compares it against the stored ContentHash. This detects any tampering
+    /// with ContentJson that leaves ContentHash unchanged.
+    /// </summary>
     bool VerifyChain(IReadOnlyList<InvoiceRecord> records);
+
+    /// <summary>
+    /// Verifies the content integrity of a single record by recomputing its
+    /// ContentHash from the fields stored in ContentJson.
+    ///
+    /// Returns false if ContentJson is malformed, required fields are missing,
+    /// or the recomputed hash does not match the stored ContentHash.
+    /// </summary>
+    bool VerifyRecordContentHash(InvoiceRecord record);
 }

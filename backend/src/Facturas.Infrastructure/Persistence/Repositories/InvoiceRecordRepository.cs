@@ -31,6 +31,18 @@ public sealed class InvoiceRecordRepository : IInvoiceRecordRepository
             .OrderBy(r => r.SequenceNumber)
             .ToListAsync(ct);
 
+    public async Task<IReadOnlyList<InvoiceRecord>> GetByInvoiceIdsAsync(
+        IEnumerable<Guid> invoiceIds, CancellationToken ct = default)
+    {
+        var ids = invoiceIds.ToList();
+        if (ids.Count == 0) return [];
+
+        return await _db.InvoiceRecords
+            .Where(r => ids.Contains(r.InvoiceId))
+            .OrderBy(r => r.SequenceNumber)
+            .ToListAsync(ct);
+    }
+
     public async Task<IReadOnlyList<InvoiceRecord>> GetPendingSubmissionsAsync(CancellationToken ct = default)
         => await _db.InvoiceRecords
             .Where(r => r.SubmissionState == SubmissionState.Pending)

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using Facturas.Application.Interfaces;
 using Facturas.Domain.Entities;
 using Facturas.Domain.Exceptions;
@@ -17,17 +18,23 @@ namespace Facturas.API.Controllers;
 public sealed class IssuersController : ControllerBase
 {
     private readonly IIssuerRepository      _issuers;
+    private readonly IInvoiceRepository     _invoices;
+    private readonly ICustomerRepository    _customers;
     private readonly ICertificateStore      _certificates;
     private readonly ICertificateProtector  _protector;
     private readonly IUnitOfWork            _uow;
 
     public IssuersController(
         IIssuerRepository     issuers,
+        IInvoiceRepository    invoices,
+        ICustomerRepository   customers,
         ICertificateStore     certificates,
         ICertificateProtector protector,
         IUnitOfWork           uow)
     {
         _issuers      = issuers;
+        _invoices     = invoices;
+        _customers    = customers;
         _certificates = certificates;
         _protector    = protector;
         _uow          = uow;
@@ -204,6 +211,78 @@ public sealed class IssuersController : ControllerBase
             throw new DomainException("CERT_NIF_MISMATCH",
                 $"The certificate subject '{subject}' does not contain the issuer's TaxId '{issuerTaxId}'. " +
                 "Upload the FNMT certificate issued to this specific company.");
+    }
+
+    // ── RGPD Art. 20 — Portabilidad de datos ─────────────────────────────────
+
+    /// <summary>
+    /// Exporta todos los datos personales del emisor en formato estructurado JSON.
+    /// RGPD Art. 20 — Derecho a la portabilidad de los datos.
+    /// Solo el propio emisor puede exportar sus datos (validación por claim JWT).
+    /// </summary>
+    [HttpGet("{id:guid}/export")]
+    [SwaggerOperation(Summary = "Exportar todos los datos del emisor (RGPD Art. 20 — portabilidad)")]
+    [Produces("application/json")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ExportData(Guid id, CancellationToken ct)
+    {
+        // Solo el propio emisor puede exportar sus datos
+        var requesterId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                       ?? User.FindFirst("sub")?.Value;
+        if (requesterId is null || !Guid.TryParse(requesterId, out var requesterGuid) || requesterGuid != id)
+            return Forbid();
+
+        var issuer = await _issuers.GetByIdAsync(id, ct);
+        if (issuer is null) return NotFound();
+
+        var (invoices, _) = await _invoices.GetByIssuerFilteredAsync(id, 1, int.MaxValue, ct: ct);
+        var customers      = await _customers.GetByIssuerAsync(id, ct: ct);
+
+        var export = new
+        {
+            ExportDate    = DateTimeOffset.UtcNow,
+            RgpdArticle   = "RGPD Art. 20 — Derecho a la portabilidad de los datos",
+            Issuer = new
+            {
+                issuer.Id,
+                issuer.TaxId,
+                issuer.Name,
+                issuer.TradeName,
+                issuer.Email,
+                issuer.Phone,
+                issuer.Address,
+                issuer.PostalCode,
+                issuer.City,
+                issuer.ProvinceCode,
+                issuer.CountryCode,
+                issuer.CreatedAt
+            },
+            Customers = customers.Select(c => new
+            {
+                c.Id, c.TaxId, c.Name, c.TradeName,
+                c.Email, c.Phone, c.Address, c.CreatedAt
+            }),
+            Invoices = invoices.Select(i => new
+            {
+                i.Id, i.InvoiceNumber, i.SeriesCode,
+                i.InvoiceType, i.Status, i.IssueDate,
+                i.TotalTaxableBase, i.TotalTaxAmount, i.TotalAmount,
+                i.CurrencyCode, i.Notes, i.CreatedAt
+            })
+        };
+
+        var json = JsonSerializer.Serialize(export, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        });
+
+        return File(
+            System.Text.Encoding.UTF8.GetBytes(json),
+            "application/json",
+            $"datos-personales-{issuer.TaxId}-{DateTimeOffset.UtcNow:yyyyMMdd}.json");
     }
 
     /// <summary>Returns the certificate status for an issuer without exposing sensitive data.</summary>

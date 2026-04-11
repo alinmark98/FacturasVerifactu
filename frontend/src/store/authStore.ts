@@ -10,6 +10,9 @@ export interface AuthUser {
   roles: string[]
 }
 
+export const isSuperAdmin = (user: AuthUser | null): boolean =>
+  user?.roles?.includes('SuperAdmin') ?? false
+
 interface AuthState {
   // Persisted (localStorage) — not sensitive
   user: AuthUser | null

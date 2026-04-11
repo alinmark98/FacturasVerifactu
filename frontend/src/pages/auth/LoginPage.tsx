@@ -4,8 +4,9 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Icon } from '../../components/ui/Icon'
-import { useAuthStore } from '../../store/authStore'
+import { useAuthStore, isSuperAdmin } from '../../store/authStore'
 import { authApi } from '../../api/auth'
+
 
 const schema = z.object({
   email: z.string().email('Email no válido'),
@@ -17,6 +18,7 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const login = useAuthStore((s) => s.login)
   const [apiError, setApiError] = useState<string | null>(null)
+  const [showPassword, setShowPassword] = useState(false)
 
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -27,7 +29,7 @@ export default function LoginPage() {
     try {
       const res = await authApi.login(values)
       login(res.user, res.accessToken)
-      navigate('/dashboard', { replace: true })
+      navigate(isSuperAdmin(res.user) ? '/admin' : '/dashboard', { replace: true })
     } catch {
       setApiError('Email o contraseña incorrectos.')
     }
@@ -38,7 +40,7 @@ export default function LoginPage() {
     try {
       const res = await authApi.login({ email: 'demo@empresa.es', password: 'demo123' })
       login(res.user, res.accessToken)
-      navigate('/dashboard', { replace: true })
+      navigate(isSuperAdmin(res.user) ? '/admin' : '/dashboard', { replace: true })
     } catch {
       setApiError('No se pudo conectar con el servidor. Inténtalo de nuevo.')
     }
@@ -85,16 +87,29 @@ export default function LoginPage() {
             <div className="space-y-2">
               <div className="flex justify-between items-center px-1">
                 <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant" htmlFor="password">Contraseña</label>
-                <a className="text-[11px] font-semibold text-primary hover:underline" href="#">¿Olvidaste la clave?</a>
+                <Link to="/forgot-password" className="text-[11px] font-semibold text-primary hover:underline">
+                  ¿Olvidaste la clave?
+                </Link>
               </div>
-              <input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                placeholder="••••••••"
-                className="w-full px-4 py-3 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
-                {...register('password')}
-              />
+              <div className="relative">
+                <input
+                  id="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  placeholder="••••••••"
+                  className="w-full px-4 py-3 pr-11 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
+                  {...register('password')}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-primary transition-colors"
+                  tabIndex={-1}
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                >
+                  <Icon name={showPassword ? 'visibility_off' : 'visibility'} size={20} />
+                </button>
+              </div>
               {errors.password && <p className="text-[12px] text-error px-1">{errors.password.message}</p>}
             </div>
 

@@ -9,23 +9,20 @@ namespace Facturas.Application.Commands.CreateInvoice;
 
 public sealed class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceCommand, InvoiceDto>
 {
-    private readonly IInvoiceRepository       _invoices;
-    private readonly IInvoiceSeriesRepository _series;
-    private readonly IIssuerRepository        _issuers;
-    private readonly ICustomerRepository      _customers;
-    private readonly IAuditLogRepository      _auditLogs;
-    private readonly IUnitOfWork              _uow;
+    private readonly IInvoiceRepository  _invoices;
+    private readonly IIssuerRepository   _issuers;
+    private readonly ICustomerRepository _customers;
+    private readonly IAuditLogRepository _auditLogs;
+    private readonly IUnitOfWork         _uow;
 
     public CreateInvoiceCommandHandler(
         IInvoiceRepository invoices,
-        IInvoiceSeriesRepository series,
         IIssuerRepository issuers,
         ICustomerRepository customers,
         IAuditLogRepository auditLogs,
         IUnitOfWork uow)
     {
         _invoices  = invoices;
-        _series    = series;
         _issuers   = issuers;
         _customers = customers;
         _auditLogs = auditLogs;
@@ -51,14 +48,23 @@ public sealed class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceC
 
         var seriesCode = dto.SeriesCode.Trim().ToUpperInvariant();
 
-        // ── Transaction wrapped in execution strategy ─────────────────────────
-        // NpgsqlRetryingExecutionStrategy requires all operations inside a user
-        // transaction to be wrapped via CreateExecutionStrategy().
-        return await _uow.ExecuteInTransactionAsync(async () =>
-        {
-            // ── Acquire next number (atomic UPSERT, concurrent-safe) ──────────
-            var invoiceNumber = await _series.AcquireNextNumberAsync(dto.IssuerId, seriesCode, ct);
+        // LEG-003: RD 1619/2012 Art. 15 — rectificativa date must not precede the original.
+        var isRectifying = dto.InvoiceType is Domain.Enums.InvoiceType.R1 or Domain.Enums.InvoiceType.R2
+            or Domain.Enums.InvoiceType.R3 or Domain.Enums.InvoiceType.R4 or Domain.Enums.InvoiceType.R5;
 
+        if (isRectifying && dto.RectifiedInvoiceId.HasValue)
+        {
+            var original = await _invoices.GetByIdAsync(dto.RectifiedInvoiceId.Value, ct);
+            if (original is not null && dto.IssueDate < original.IssueDate)
+                throw new DomainException("INVOICE_RECTIFICATION_DATE_INVALID",
+                    $"La fecha de la factura rectificativa ({dto.IssueDate:yyyy-MM-dd}) " +
+                    $"no puede ser anterior a la de la factura original ({original.IssueDate:yyyy-MM-dd}). " +
+                    "RD 1619/2012 Art. 15.");
+        }
+
+        // No transaction needed: draft creation is a simple insert with no number acquisition.
+        // The invoice number is assigned atomically inside IssueInvoiceCommandHandler.
+        {
             // ── Build lines ───────────────────────────────────────────────────
             var invoiceId = Guid.NewGuid();
             var lines = dto.Lines
@@ -69,17 +75,28 @@ public sealed class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceC
                     l.UnitPriceWithoutTax,
                     l.TaxType,
                     l.TaxRate,
-                    l.DiscountRate))
+                    l.DiscountRate,
+                    l.WithholdingRate))
                 .ToList();
 
-            // ── Build invoice aggregate (stays as Draft) ──────────────────────
+            // ── Parse RectificationMethod string → enum ───────────────────────
+            Domain.Enums.RectificationMethod? rectMethod = null;
+            if (!string.IsNullOrWhiteSpace(dto.RectificationMethod) &&
+                Enum.TryParse<Domain.Enums.RectificationMethod>(
+                    dto.RectificationMethod, ignoreCase: true, out var parsed))
+            {
+                rectMethod = parsed;
+            }
+
+            // ── Build invoice aggregate (Draft — no invoice number yet) ───────
             var invoice = Invoice.Create(
                 dto.IssuerId, dto.CustomerId,
-                seriesCode, invoiceNumber,
+                seriesCode,
                 dto.InvoiceType, dto.IssueDate, lines,
                 dto.CurrencyCode, dto.ExchangeRate,
                 dto.OperationDate, dto.Notes,
                 dto.RectifiedInvoiceId, dto.RectificationReason,
+                rectificationMethod: rectMethod,
                 id: invoiceId);
 
             // ── Persist ───────────────────────────────────────────────────────
@@ -101,7 +118,7 @@ public sealed class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceC
             await _uow.SaveChangesAsync(ct);
 
             return MapToDto(invoice, lines, customer);
-        }, ct);
+        }
     }
 
     private static InvoiceDto MapToDto(Invoice invoice, List<InvoiceLine> lines, Domain.Entities.Customer customer)
@@ -113,7 +130,9 @@ public sealed class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceC
                 l.Quantity, l.UnitPriceWithoutTax,
                 l.DiscountRate, l.DiscountAmount,
                 l.GrossAmount, l.TaxableBase,
-                l.TaxType, l.TaxRate, l.TaxAmount, l.TotalAmount))
+                l.TaxType, l.TaxRate, l.TaxAmount,
+                l.WithholdingRate, l.WithholdingAmount,
+                l.TotalAmount))
             .ToList();
 
         return new InvoiceDto(
@@ -122,7 +141,8 @@ public sealed class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceC
             invoice.InvoiceType, invoice.Status,
             invoice.IssueDate, invoice.OperationDate,
             invoice.CurrencyCode, invoice.ExchangeRate,
-            invoice.TotalTaxableBase, invoice.TotalTaxAmount, invoice.TotalAmount,
+            invoice.TotalTaxableBase, invoice.TotalTaxAmount, invoice.TotalWithholdingAmount,
+            invoice.TotalAmount,
             invoice.Notes, invoice.RectifiedInvoiceId, invoice.RectificationReason,
             invoice.CreatedAt, lineDtos,
             customer.Name,        customer.TaxId,

@@ -11,5 +11,11 @@ public enum InvoiceStatus
     Submitted = 2,    // Submitted to AEAT
     Accepted = 3,     // Accepted by AEAT
     Rejected = 4,     // Rejected by AEAT (must correct and resubmit)
-    Cancelled = 5     // Rectified/annulled (produces a cancellation record)
+    Cancelled = 5,    // Explicitly cancelled (produces an Anulacion VeriFactu record)
+    /// <summary>
+    /// The invoice was superseded by an R1–R5 rectificativa.
+    /// No Anulacion VeriFactu record is generated — the rectificativa itself is the
+    /// correction mechanism per RD 1007/2023. AEAT still holds the original as Accepted.
+    /// </summary>
+    Rectified = 6
 }

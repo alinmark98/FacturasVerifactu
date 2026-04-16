@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { Icon } from '../../components/ui/Icon'
 import { useAuthStore, isSuperAdmin } from '../../store/authStore'
 import { authApi } from '../../api/auth'
+import GoogleSignInButton from '../../components/auth/GoogleSignInButton'
 
 
 const schema = z.object({
@@ -17,7 +18,8 @@ type FormValues = z.infer<typeof schema>
 export default function LoginPage() {
   const navigate = useNavigate()
   const login = useAuthStore((s) => s.login)
-  const [apiError, setApiError] = useState<string | null>(null)
+  const [apiError, setApiError]     = useState<string | null>(null)
+  const [linkedToast, setLinkedToast] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
   const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<FormValues>({
@@ -32,17 +34,6 @@ export default function LoginPage() {
       navigate(isSuperAdmin(res.user) ? '/admin' : '/dashboard', { replace: true })
     } catch {
       setApiError('Email o contraseña incorrectos.')
-    }
-  }
-
-  const loginDemo = async () => {
-    setApiError(null)
-    try {
-      const res = await authApi.login({ email: 'demo@empresa.es', password: 'demo123' })
-      login(res.user, res.accessToken)
-      navigate(isSuperAdmin(res.user) ? '/admin' : '/dashboard', { replace: true })
-    } catch {
-      setApiError('No se pudo conectar con el servidor. Inténtalo de nuevo.')
     }
   }
 
@@ -126,25 +117,29 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Divider */}
-          <div className="relative my-8 text-center">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-outline-variant/20" />
+          {/* Google sign-in */}
+          <div className="mt-5 space-y-3">
+            <div className="relative text-center">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-outline-variant/20" />
+              </div>
+              <span className="relative bg-surface-container-lowest px-4 text-xs font-medium text-on-surface-variant">o continúa con</span>
             </div>
-            <span className="relative bg-surface-container-lowest px-4 text-xs font-medium text-on-surface-variant italic">o prueba sin cuenta</span>
+
+            {linkedToast && (
+              <div className="px-4 py-2.5 rounded-xl bg-primary-fixed text-on-primary-fixed-variant text-[12px] text-center">
+                ✓ Cuenta de Google vinculada a tu cuenta existente
+              </div>
+            )}
+
+            <div className="flex justify-center">
+              <GoogleSignInButton
+                onLinked={() => setLinkedToast(true)}
+                onError={(msg) => setApiError(msg)}
+              />
+            </div>
           </div>
 
-          {/* Demo button */}
-          <button
-            type="button"
-            onClick={loginDemo}
-            className="w-full border-2 border-dashed border-outline-variant/40 hover:border-primary/40 hover:bg-primary/5 text-on-surface-variant font-medium py-3.5 rounded-full transition-all duration-200 text-sm"
-          >
-            <span className="flex items-center justify-center gap-2">
-              <Icon name="visibility" size={18} />
-              Modo demo — sin registro
-            </span>
-          </button>
         </section>
 
         {/* Register link */}

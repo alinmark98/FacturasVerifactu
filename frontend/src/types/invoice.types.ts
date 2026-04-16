@@ -33,7 +33,7 @@ export interface VeriFactuInfo {
 // Matches backend InvoiceListDto
 export interface InvoiceSummary {
   id: string
-  invoiceNumber: string
+  invoiceNumber: string | null  // null while Draft — assigned on emission
   seriesCode: string
   invoiceType: InvoiceType
   status: InvoiceStatus
@@ -53,7 +53,7 @@ export interface InvoiceDetail {
   issuerId: string
   customerId: string
   seriesCode: string
-  invoiceNumber: string
+  invoiceNumber: string | null  // null while Draft — assigned on emission
   invoiceType: InvoiceType
   status: InvoiceStatus
   issueDate: string

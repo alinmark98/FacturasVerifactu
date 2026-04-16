@@ -53,6 +53,7 @@ const schema = z.object({
   seriesCode:          z.string().min(1, 'Obligatorio').max(10),
   category:            z.enum(['standard', 'simplified', 'rectifying']),
   rectifyType:         z.string().optional(),
+  rectificationMethod: z.enum(['Substitution', 'Differences']).default('Substitution'),
   issueDate:           z.string().min(1, 'Obligatorio'),
   notes:               z.string().optional(),
   rectificationReason: z.string().optional(),
@@ -112,10 +113,11 @@ export default function InvoiceCreatePage() {
     useForm<FormValues>({
       resolver: zodResolver(schema),
       defaultValues: {
-        seriesCode:  rectifyId ? 'R' : 'F',
-        category:    rectifyId ? 'rectifying' : 'standard',
-        rectifyType: 'R1',
-        issueDate:   new Date().toISOString().split('T')[0],
+        seriesCode:          rectifyId ? 'R' : 'F',
+        category:            rectifyId ? 'rectifying' : 'standard',
+        rectifyType:         'R1',
+        rectificationMethod: 'Substitution',
+        issueDate:           new Date().toISOString().split('T')[0],
         lines: [{ description: '', quantity: 1, unitPrice: 0, vatRate: 21, discountRate: 0 }],
       },
     })
@@ -220,6 +222,7 @@ export default function InvoiceCreatePage() {
       notes:               values.notes || undefined,
       rectifiedInvoiceId:  isRectifying ? originalInvoice?.id : undefined,
       rectificationReason: isRectifying ? values.rectificationReason : undefined,
+      rectificationMethod: isRectifying ? values.rectificationMethod : undefined,
       lines: values.lines.map((l) => ({
         description:         l.description,
         quantity:            l.quantity,
@@ -477,7 +480,9 @@ export default function InvoiceCreatePage() {
                         </div>
                         <div>
                           <p className="text-[14px] font-semibold text-gray-900 font-mono">
-                            {originalInvoice.seriesCode}-{originalInvoice.invoiceNumber}
+                            {originalInvoice.invoiceNumber
+                              ? `${originalInvoice.seriesCode}-${originalInvoice.invoiceNumber}`
+                              : 'Borrador sin número'}
                           </p>
                           <p className="text-[12px] text-gray-500 mt-0.5">
                             {originalInvoice.customerName} · {formatDate(originalInvoice.issueDate)}

@@ -109,7 +109,9 @@ export default function DashboardPage() {
             {recentInvoices.map((inv, i) => {
               const initials = (inv.customerName || '?').charAt(0).toUpperCase()
               const cfg      = statusConfig[inv.status]
-              const fullNum  = `${inv.seriesCode}-${inv.invoiceNumber}`
+              const fullNum  = inv.invoiceNumber
+                ? `${inv.seriesCode}-${inv.invoiceNumber}`
+                : '—'
               return (
                 <motion.div
                   key={inv.id}

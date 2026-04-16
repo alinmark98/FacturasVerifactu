@@ -1,9 +1,12 @@
 using System.Text;
 using System.Threading.RateLimiting;
+using Facturas.API;
 using Facturas.API.Middleware;
+using Npgsql;
 using Facturas.Infrastructure.Extensions;
 using Facturas.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -56,10 +59,56 @@ try
             typeof(Facturas.Application.Commands.CreateInvoice.CreateInvoiceCommand).Assembly);
     });
 
-    // ── JWT Authentication ────────────────────────────────────────────────────
+    // ── JWT Authentication — RS256 (asymmetric) ───────────────────────────────
+    // RS256 FIX: asymmetric signing means the private key never leaves this service.
+    // Any downstream service can verify tokens using only the public key.
+    // For HS256 the same key signed AND verified — a compromise of any service
+    // allowed forging tokens for the entire platform.
+    //
+    // Key material is loaded from PEM configuration (Jwt:PrivateKeyPem / Jwt:PublicKeyPem).
+    // If no PEM keys are configured, falls back to HS256 with Jwt:Key for local dev only.
     var jwtSection = builder.Configuration.GetSection("Jwt");
-    var jwtKey = jwtSection["Key"]
-        ?? throw new InvalidOperationException("JWT Key not configured. Set Jwt:Key in configuration.");
+
+    SecurityKey signingKey;
+    SecurityKey validationKey;
+
+    var privateKeyPem = jwtSection["PrivateKeyPem"];
+    var publicKeyPem  = jwtSection["PublicKeyPem"];
+
+    if (!string.IsNullOrWhiteSpace(privateKeyPem) && !string.IsNullOrWhiteSpace(publicKeyPem))
+    {
+        // RS256 path (production)
+        var privateRsa = System.Security.Cryptography.RSA.Create();
+        privateRsa.ImportFromPem(privateKeyPem);
+        signingKey = new RsaSecurityKey(privateRsa);
+
+        var publicRsa = System.Security.Cryptography.RSA.Create();
+        publicRsa.ImportFromPem(publicKeyPem);
+        validationKey = new RsaSecurityKey(publicRsa);
+
+        Log.Information("JWT: using RS256 asymmetric signing (production mode).");
+    }
+    else
+    {
+        // HS256 fallback (development only)
+        var jwtKey = jwtSection["Key"]
+            ?? throw new InvalidOperationException(
+                "JWT Key not configured. Set Jwt:PrivateKeyPem + Jwt:PublicKeyPem (production) " +
+                "or Jwt:Key (development only).");
+
+        var keyBytes = Encoding.UTF8.GetBytes(jwtKey);
+        signingKey   = new SymmetricSecurityKey(keyBytes);
+        validationKey = signingKey;
+
+        if (builder.Environment.IsProduction())
+            Log.Warning("JWT: HS256 symmetric signing detected in production. " +
+                        "Set Jwt:PrivateKeyPem and Jwt:PublicKeyPem to use RS256.");
+        else
+            Log.Information("JWT: using HS256 symmetric signing (development mode).");
+    }
+
+    // Register the signing key so AuthController can inject it
+    builder.Services.AddSingleton(new JwtSigningKeyHolder(signingKey, validationKey));
 
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         .AddJwtBearer(options =>
@@ -72,7 +121,7 @@ try
                 ValidateIssuerSigningKey = true,
                 ValidIssuer              = jwtSection["Issuer"],
                 ValidAudience            = jwtSection["Audience"],
-                IssuerSigningKey         = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+                IssuerSigningKey         = validationKey,
                 ClockSkew                = TimeSpan.FromSeconds(30)
             };
 
@@ -166,6 +215,9 @@ try
     });
 
     // ── Rate limiting — OWASP A07 / protección fuerza bruta ──────────────────
+    // RATE-001 FIX: authenticated endpoints now partition by userId (from JWT),
+    // not just by IP. An attacker rotating 10 IPs can no longer bypass the limit:
+    // each userId gets its own bucket regardless of source IP.
     builder.Services.AddRateLimiter(options =>
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -173,29 +225,52 @@ try
         // Endpoints de autenticación: max 5 intentos / 15 minutos por IP
         options.AddFixedWindowLimiter("auth", limiterOptions =>
         {
-            limiterOptions.PermitLimit              = 5;
-            limiterOptions.Window                   = TimeSpan.FromMinutes(15);
-            limiterOptions.QueueProcessingOrder     = QueueProcessingOrder.OldestFirst;
-            limiterOptions.QueueLimit               = 0;
-        });
-
-        // API general: max 200 peticiones / minuto por IP
-        options.AddFixedWindowLimiter("api", limiterOptions =>
-        {
-            limiterOptions.PermitLimit              = 200;
-            limiterOptions.Window                   = TimeSpan.FromMinutes(1);
-            limiterOptions.QueueProcessingOrder     = QueueProcessingOrder.OldestFirst;
-            limiterOptions.QueueLimit               = 10;
-        });
-
-        // Admin endpoints: max 30 peticiones / minuto por IP
-        // Stricter than the general API to limit information exposure.
-        options.AddFixedWindowLimiter("admin", limiterOptions =>
-        {
-            limiterOptions.PermitLimit          = 30;
-            limiterOptions.Window               = TimeSpan.FromMinutes(1);
+            limiterOptions.PermitLimit          = 5;
+            limiterOptions.Window               = TimeSpan.FromMinutes(15);
             limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
             limiterOptions.QueueLimit           = 0;
+        });
+
+        // API general para usuarios autenticados: max 200 req/min POR USUARIO (userId)
+        // Falls back to IP if the request has no authenticated userId.
+        options.AddPolicy("api", httpContext =>
+        {
+            var userId = httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                      ?? httpContext.User.FindFirst("sub")?.Value;
+
+            // Partition key: userId if authenticated, otherwise IP address
+            var partitionKey = !string.IsNullOrEmpty(userId)
+                ? $"user:{userId}"
+                : $"ip:{httpContext.Connection.RemoteIpAddress}";
+
+            return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+                new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit          = 200,
+                    Window               = TimeSpan.FromMinutes(1),
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    QueueLimit           = 10
+                });
+        });
+
+        // Admin endpoints: max 30 req/min POR USUARIO
+        options.AddPolicy("admin", httpContext =>
+        {
+            var userId = httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                      ?? httpContext.User.FindFirst("sub")?.Value;
+
+            var partitionKey = !string.IsNullOrEmpty(userId)
+                ? $"user:{userId}"
+                : $"ip:{httpContext.Connection.RemoteIpAddress}";
+
+            return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+                new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit          = 30,
+                    Window               = TimeSpan.FromMinutes(1),
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    QueueLimit           = 0
+                });
         });
     });
 
@@ -223,9 +298,27 @@ try
         options.MaxAge            = TimeSpan.FromDays(365);
     });
 
+    // ── Forwarded headers (reverse proxy support) ─────────────────────────────
+    // Required to get the real client IP when behind nginx/CloudFlare/load balancer.
+    // SECURITY: Only trust X-Forwarded-For from known proxy IPs in production.
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders =
+            ForwardedHeaders.XForwardedFor |
+            ForwardedHeaders.XForwardedProto;
+        // In production, restrict to known proxy CIDR ranges.
+        // For now, clear the defaults so any proxy is trusted (update before prod).
+        options.KnownNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+
     // ═════════════════════════════════════════════════════════════════════════
     var app = builder.Build();
     // ═════════════════════════════════════════════════════════════════════════
+
+    // UseForwardedHeaders must be FIRST in the middleware pipeline so that
+    // subsequent middleware (auth, logging, rate limiting) sees the real client IP.
+    app.UseForwardedHeaders();
 
     // ── Auto-migrate database at startup ──────────────────────────────────────
     // Uses context.Database.Migrate() — NOT EnsureCreated.
@@ -339,13 +432,39 @@ static void ValidateRequiredSecrets(IConfiguration config, IWebHostEnvironment e
     // En producción, bloquear completamente si hay placeholders
     var isProduction = env.IsProduction();
 
-    var jwtKey = config["Jwt:Key"] ?? "";
-    if (jwtKey.StartsWith("CHANGE_ME") || jwtKey.Length < 32)
+    // JWT: RS256 (production-grade) takes precedence over HS256.
+    // In production, RS256 is strongly recommended. HS256 is allowed but triggers a warning.
+    var privatePem = config["Jwt:PrivateKeyPem"] ?? "";
+    var publicPem  = config["Jwt:PublicKeyPem"]  ?? "";
+    var jwtKey     = config["Jwt:Key"]           ?? "";
+
+    if (!string.IsNullOrWhiteSpace(privatePem))
     {
-        var msg = "Jwt:Key no está configurada o es demasiado corta (mínimo 32 bytes). " +
-                  "Generar con: openssl rand -base64 32";
-        if (isProduction) errors.Add(msg);
-        else Log.Warning("⚠️  CONFIGURACIÓN INSEGURA: {Msg}", msg);
+        // RS256 path — validate that the public key is also set
+        if (string.IsNullOrWhiteSpace(publicPem))
+        {
+            var msg = "Jwt:PrivateKeyPem está configurada pero Jwt:PublicKeyPem está vacía. " +
+                      "Generar con: openssl rsa -in jwt_private.pem -pubout -out jwt_public.pem";
+            if (isProduction) errors.Add(msg);
+            else Log.Warning("⚠️  JWT RS256: {Msg}", msg);
+        }
+    }
+    else
+    {
+        // HS256 fallback path
+        if (jwtKey.StartsWith("CHANGE_ME") || jwtKey.Length < 32)
+        {
+            var msg = "Jwt:Key no está configurada o es demasiado corta (mínimo 32 bytes). " +
+                      "Para producción, usar RS256: configurar Jwt:PrivateKeyPem y Jwt:PublicKeyPem. " +
+                      "Para desarrollo, generar con: openssl rand -base64 32";
+            if (isProduction) errors.Add(msg);
+            else Log.Warning("⚠️  CONFIGURACIÓN INSEGURA: {Msg}", msg);
+        }
+        else if (isProduction)
+        {
+            Log.Warning("⚠️  JWT: usando HS256 en producción. Se recomienda RS256 (Jwt:PrivateKeyPem / Jwt:PublicKeyPem) " +
+                        "para evitar que el secreto sea necesario en todos los servicios que validen tokens.");
+        }
     }
 
     var masterKey = config["CertificateProtection:MasterKey"] ?? "";
@@ -415,20 +534,25 @@ static async Task SeedSuperAdminAsync(WebApplication app)
         provinceCode:"M",
         email:       email);
 
-    // Hash password using the same PBKDF2-SHA256 scheme as AuthController
+    db.Issuers.Add(issuer);
+    await db.SaveChangesAsync();
+
+    // Create the Owner TenantUser with PBKDF2-SHA256 password hash
+    var tenantUser = Facturas.Domain.Entities.TenantUser.CreateOwner(issuer.Id, email);
     var salt = System.Security.Cryptography.RandomNumberGenerator.GetBytes(16);
     var hash = System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2(
         password, salt, 100_000,
         System.Security.Cryptography.HashAlgorithmName.SHA256, 32);
-    issuer.SetPasswordHash($"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}");
-
-    // Promote to SuperAdmin via direct EF Core update after insert
-    db.Issuers.Add(issuer);
+    tenantUser.SetPasswordHash($"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}");
+    tenantUser.ConfirmEmail();
+    db.TenantUsers.Add(tenantUser);
     await db.SaveChangesAsync();
 
-    // Set is_super_admin = true directly (no domain method exposed intentionally)
+    // Promote both Issuer and TenantUser to SuperAdmin (no public domain method intentionally)
     await db.Database.ExecuteSqlRawAsync(
         "UPDATE issuers SET is_super_admin = true WHERE id = {0}", issuer.Id);
+    await db.Database.ExecuteSqlRawAsync(
+        "UPDATE tenant_users SET is_platform_admin = true WHERE id = {0}", tenantUser.Id);
 
     logger.LogWarning(
         "✅ SuperAdmin account created: {Email}. " +
@@ -448,20 +572,30 @@ static async Task ApplyMigrationsAsync(WebApplication app)
         logger.LogInformation("Applying EF Core migrations…");
 
         // One-time fix: rename duplicate migration ID in history (20240110000000 → 20240110000001).
-        // Two migrations were accidentally created with the same timestamp; this corrects the DB record.
-        // Guard prevents duplicate-key error if the target ID already exists (fix already applied).
-        await db.Database.ExecuteSqlRawAsync("""
-            UPDATE "__EFMigrationsHistory"
-            SET "MigrationId" = '20240110000001_AddSuperAdmin'
-            WHERE "MigrationId" = '20240110000000_AddSuperAdmin'
-              AND NOT EXISTS (
-                SELECT 1 FROM "__EFMigrationsHistory"
-                WHERE "MigrationId" = '20240110000001_AddSuperAdmin'
-              );
-            """);
+        // Skipped silently when the database doesn't exist yet (fresh installs) — MigrateAsync
+        // below will create both the DB and the migrations history table from scratch.
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                UPDATE "__EFMigrationsHistory"
+                SET "MigrationId" = '20240110000001_AddSuperAdmin'
+                WHERE "MigrationId" = '20240110000000_AddSuperAdmin'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM "__EFMigrationsHistory"
+                    WHERE "MigrationId" = '20240110000001_AddSuperAdmin'
+                  );
+                """);
+        }
+        catch (Npgsql.PostgresException ex) when (ex.SqlState is "3D000" or "42P01")
+        {
+            // 3D000 = database does not exist (fresh install)
+            // 42P01 = __EFMigrationsHistory table doesn't exist yet (first ever migration run)
+            // Both are expected — MigrateAsync will handle DB/table creation below.
+            logger.LogDebug("Migration history fix skipped (new database): {Message}", ex.Message);
+        }
 
         // Creates the database if it does not exist, then applies all pending migrations.
-        // This is equivalent to running: dotnet ef database update
+        // Equivalent to: dotnet ef database update
         await db.Database.MigrateAsync();
 
         logger.LogInformation("Migrations applied successfully");

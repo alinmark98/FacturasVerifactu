@@ -4,20 +4,22 @@ using Facturas.Domain.Entities;
 using Facturas.Domain.Enums;
 using Facturas.Domain.Exceptions;
 using MediatR;
+using Microsoft.Extensions.Logging;
 
 namespace Facturas.Application.Commands.IssueInvoice;
 
 public sealed class IssueInvoiceCommandHandler
     : IRequestHandler<IssueInvoiceCommand, IssueInvoiceResult>
 {
-    private readonly IInvoiceRepository       _invoices;
-    private readonly IInvoiceRecordRepository _records;
-    private readonly IInvoiceSeriesRepository _series;
-    private readonly IIssuerRepository        _issuers;
-    private readonly ICustomerRepository      _customers;
-    private readonly IAuditLogRepository      _auditLogs;
-    private readonly IHashService             _hashService;
-    private readonly IUnitOfWork              _uow;
+    private readonly IInvoiceRepository            _invoices;
+    private readonly IInvoiceRecordRepository      _records;
+    private readonly IInvoiceSeriesRepository      _series;
+    private readonly IIssuerRepository             _issuers;
+    private readonly ICustomerRepository           _customers;
+    private readonly IAuditLogRepository           _auditLogs;
+    private readonly IHashService                  _hashService;
+    private readonly IUnitOfWork                   _uow;
+    private readonly ILogger<IssueInvoiceCommandHandler> _logger;
 
     public IssueInvoiceCommandHandler(
         IInvoiceRepository invoices,
@@ -27,7 +29,8 @@ public sealed class IssueInvoiceCommandHandler
         ICustomerRepository customers,
         IAuditLogRepository auditLogs,
         IHashService hashService,
-        IUnitOfWork uow)
+        IUnitOfWork uow,
+        ILogger<IssueInvoiceCommandHandler> logger)
     {
         _invoices    = invoices;
         _records     = records;
@@ -37,6 +40,7 @@ public sealed class IssueInvoiceCommandHandler
         _auditLogs   = auditLogs;
         _hashService = hashService;
         _uow         = uow;
+        _logger      = logger;
     }
 
     public async Task<IssueInvoiceResult> Handle(
@@ -57,33 +61,69 @@ public sealed class IssueInvoiceCommandHandler
         // inside a user transaction to be wrapped via CreateExecutionStrategy().
         return await _uow.ExecuteInTransactionAsync(async () =>
         {
+            // ── Assign invoice number (atomic, gap-free — RD 1007/2023 Art. 3.9) ──
+            // Number is acquired HERE, inside the transaction, so that:
+            //   1. A cancelled Draft never consumes a number → no gaps.
+            //   2. If anything below fails, the transaction rolls back and the
+            //      counter reverts, keeping the sequence gap-free.
+            var invoiceNumber = await _series.AcquireNextNumberAsync(
+                invoice.IssuerId, invoice.SeriesCode, ct);
+            invoice.AssignNumber(invoiceNumber);
+
             // Transition state: Draft → Issued
             invoice.MarkAsIssued();
 
-            // ── Auto-cancelar la factura original al emitir una rectificativa ──
-            // RD 1007/2023: la rectificativa anula fiscalmente la original.
-            // La marcamos Cancelled para que no compute en totales ni en pendientes.
+            // ── Marcar la factura original como Rectificada al emitir una rectificativa ──
+            // VERIFACTU FIX: la rectificativa (R1–R5) ES el mecanismo de corrección en VeriFactu.
+            // NO se crea registro Anulacion para la original — AEAT la mantiene como Aceptada.
+            // Solo se actualiza el estado local a "Rectified" para distinguirlo de una
+            // cancelación explícita (Anulacion). RD 1007/2023 — la rectificativa es el
+            // documento fiscal que corrige, no una anulación independiente.
             var isRectificative = invoice.InvoiceType is InvoiceType.R1 or InvoiceType.R2
                 or InvoiceType.R3 or InvoiceType.R4 or InvoiceType.R5;
 
             if (isRectificative && invoice.RectifiedInvoiceId.HasValue)
             {
                 var original = await _invoices.GetByIdAsync(invoice.RectifiedInvoiceId.Value, ct);
-                if (original is not null && original.Status != InvoiceStatus.Cancelled)
+                if (original is not null &&
+                    original.Status is not InvoiceStatus.Cancelled and not InvoiceStatus.Rectified)
                 {
-                    original.Cancel();
+                    // If the original was a Draft (never registered in VeriFactu), cancel it.
+                    // If it was already issued/submitted/accepted, mark as Rectified (not Cancelled)
+                    // so we don't create an Anulacion record that AEAT has never seen.
+                    if (original.Status == InvoiceStatus.Draft)
+                        original.Cancel();
+                    else
+                        original.MarkAsRectified();
+
+                    var action = original.Status == InvoiceStatus.Cancelled
+                        ? "INVOICE_DISCARDED_BY_RECTIFICATION"
+                        : "INVOICE_RECTIFIED";
 
                     var auditOriginal = AuditLog.Create(
-                        "Invoice", original.Id, "INVOICE_CANCELLED_BY_RECTIFICATION",
+                        "Invoice", original.Id, action,
                         command.UserId, command.UserEmail,
                         JsonSerializer.Serialize(new
                         {
                             RectificativeId     = invoice.Id,
-                            RectificativeNumber = $"{invoice.SeriesCode}-{invoice.InvoiceNumber}",
+                            RectificativeNumber = $"{invoice.SeriesCode}-{invoiceNumber}",
                         }),
                         command.IpAddress);
                     await _auditLogs.AddAsync(auditOriginal, ct);
                 }
+            }
+
+            // ── Skip VeriFactu submission if not mandatory for this issuer ───────
+            // VERIFACTU-002 FIX: Orden HAC/1177/2024 establishes a phased obligation calendar.
+            // Issuers with VeriFactuMandatory=false maintain the local hash chain
+            // but records are created in a non-submitting state (SubmissionState.Pending
+            // will be skipped by the worker if the flag is false).
+            if (!issuer.VeriFactuMandatory)
+            {
+                _logger.LogInformation(
+                    "VeriFactu: emisor {IssuerId} tiene VeriFactuMandatory=false — " +
+                    "se registra la cadena local pero no se enviará a AEAT.",
+                    issuer.Id);
             }
 
             // ── Acquire VeriFactu sequence number + previous hash (atomic, concurrent-safe) ──
@@ -97,7 +137,7 @@ public sealed class IssueInvoiceCommandHandler
             // ── Build hash chain ──────────────────────────────────────────────
             var contentHash = _hashService.ComputeInvoiceHash(
                 issuerTaxId:         issuer.TaxId,
-                invoiceNumber:       invoice.InvoiceNumber,
+                invoiceNumber:       invoiceNumber,
                 issueDate:           invoice.IssueDate,
                 invoiceType:         invoice.InvoiceType.ToString(),
                 totalTaxAmount:      invoice.TotalTaxAmount,
@@ -135,7 +175,7 @@ public sealed class IssueInvoiceCommandHandler
 
             var contentJson = JsonSerializer.Serialize(new
             {
-                invoice.InvoiceNumber,
+                InvoiceNumber        = invoiceNumber,
                 invoice.SeriesCode,
                 InvoiceType          = invoice.InvoiceType.ToString(),
                 IssueDate            = invoice.IssueDate.ToString("O"),
@@ -145,7 +185,7 @@ public sealed class IssueInvoiceCommandHandler
                 CustomerName         = customer?.Name  ?? "",
                 DescripcionOperacion = !string.IsNullOrWhiteSpace(invoice.Notes)
                                        ? invoice.Notes
-                                       : $"Factura {invoice.InvoiceType} {invoice.InvoiceNumber}",
+                                       : $"Factura {invoice.InvoiceType} {invoiceNumber}",
                 invoice.TotalTaxableBase,
                 invoice.TotalTaxAmount,
                 invoice.TotalAmount,
@@ -177,7 +217,7 @@ public sealed class IssueInvoiceCommandHandler
                 command.UserId, command.UserEmail,
                 JsonSerializer.Serialize(new
                 {
-                    invoice.InvoiceNumber,
+                    InvoiceNumber = invoiceNumber,
                     invoice.TotalAmount,
                     Hash = contentHash[..Math.Min(16, contentHash.Length)]
                 }),

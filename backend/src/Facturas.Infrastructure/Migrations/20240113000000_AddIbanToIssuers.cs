@@ -1,3 +1,5 @@
+using Facturas.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -5,6 +7,8 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Facturas.Infrastructure.Migrations
 {
     /// <inheritdoc />
+    [DbContext(typeof(FacturasDbContext))]
+    [Migration("20240113000000_AddIbanToIssuers")]
     public partial class AddIbanToIssuers : Migration
     {
         /// <inheritdoc />

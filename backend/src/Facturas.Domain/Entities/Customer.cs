@@ -92,4 +92,25 @@ public sealed class Customer : BaseEntity
 
     public void Deactivate() => IsActive = false;
     public void Activate() => IsActive = true;
+
+    /// <summary>
+    /// GDPR Art. 17 — Right to Erasure (derecho al olvido).
+    ///
+    /// Anonymizes personal data that is NOT required by Spanish tax law.
+    /// Fiscally mandatory fields (TaxId, Name, Address, PostalCode, City) are
+    /// retained for the mandatory 6-year retention period (CCom Art. 30).
+    /// Non-fiscal fields (Email, Phone, TradeName) are cleared.
+    ///
+    /// The customer record is deactivated after anonymization.
+    /// </summary>
+    public void Anonymize()
+    {
+        // Non-fiscal contact data — can be erased (RGPD Art. 17)
+        Email     = null;
+        Phone     = null;
+        TradeName = null;
+
+        // Deactivate: customer should not receive new invoices after anonymization
+        IsActive = false;
+    }
 }

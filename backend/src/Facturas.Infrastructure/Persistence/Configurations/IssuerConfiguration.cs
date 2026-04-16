@@ -16,6 +16,7 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
             .HasColumnName("id")
             .ValueGeneratedNever();
 
+        // ── Fiscal identity ───────────────────────────────────────────────────
         builder.Property(x => x.TaxId)
             .HasColumnName("tax_id")
             .HasMaxLength(20)
@@ -56,6 +57,7 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
             .IsRequired()
             .HasDefaultValue("ESP");
 
+        // ── Contact ───────────────────────────────────────────────────────────
         builder.Property(x => x.Email)
             .HasColumnName("email")
             .HasMaxLength(320)
@@ -67,28 +69,9 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
 
         builder.Property(x => x.Iban)
             .HasColumnName("iban")
-            .HasMaxLength(34); // IBAN max 34 chars per ISO 13616
+            .HasMaxLength(34);
 
-        builder.Property(x => x.PasswordHash)
-            .HasColumnName("password_hash")
-            .HasMaxLength(200);
-
-        builder.Property(x => x.RefreshTokenHash)
-            .HasColumnName("refresh_token_hash")
-            .HasMaxLength(64); // SHA-256 hex = 64 chars
-
-        builder.Property(x => x.RefreshTokenExpiresAt)
-            .HasColumnName("refresh_token_expires_at")
-            .HasColumnType("timestamptz");
-
-        builder.Property(x => x.PasswordResetTokenHash)
-            .HasColumnName("password_reset_token_hash")
-            .HasMaxLength(64); // SHA-256 hex = 64 chars
-
-        builder.Property(x => x.PasswordResetTokenExpiresAt)
-            .HasColumnName("password_reset_token_expires_at")
-            .HasColumnType("timestamptz");
-
+        // ── Certificate ───────────────────────────────────────────────────────
         builder.Property(x => x.CertificateThumbprint)
             .HasColumnName("certificate_thumbprint")
             .HasMaxLength(200);
@@ -101,10 +84,18 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
             .HasColumnName("cert_iv")
             .HasColumnType("bytea");
 
+        // ── Logo ──────────────────────────────────────────────────────────────
         builder.Property(x => x.LogoBase64)
             .HasColumnName("logo_base64")
             .HasColumnType("text");
 
+        // ── VeriFactu ─────────────────────────────────────────────────────────
+        builder.Property(x => x.VeriFactuMandatory)
+            .HasColumnName("verifactu_mandatory")
+            .IsRequired()
+            .HasDefaultValue(true);
+
+        // ── State ─────────────────────────────────────────────────────────────
         builder.Property(x => x.IsActive)
             .HasColumnName("is_active")
             .IsRequired()
@@ -127,5 +118,10 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
 
         builder.HasIndex(x => x.IsActive)
             .HasDatabaseName("ix_issuers_is_active");
+
+        // NOTE: ix_issuers_email index preserved from previous migrations
+        // for lookups by company contact email (fiscal identity, not login email).
+        builder.HasIndex(x => x.Email)
+            .HasDatabaseName("ix_issuers_email");
     }
 }

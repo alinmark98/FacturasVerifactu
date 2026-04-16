@@ -21,7 +21,13 @@ public sealed class Invoice : BaseEntity
     public Guid CustomerId { get; private set; }
 
     public string SeriesCode { get; private set; } = default!;   // e.g. "A"
-    public string InvoiceNumber { get; private set; } = default!; // e.g. "A-2024-001"
+
+    /// <summary>
+    /// Null while the invoice is a Draft — assigned atomically at the moment of
+    /// emission (IssueInvoiceCommandHandler) to guarantee gap-free numbering.
+    /// Once set it is immutable.
+    /// </summary>
+    public string? InvoiceNumber { get; private set; }
     public InvoiceType InvoiceType { get; private set; }
 
     // ── Dates ─────────────────────────────────────────────────────────────────
@@ -34,6 +40,7 @@ public sealed class Invoice : BaseEntity
 
     public decimal TotalTaxableBase { get; private set; }
     public decimal TotalTaxAmount { get; private set; }
+    public decimal TotalWithholdingAmount { get; private set; }
     public decimal TotalAmount { get; private set; }
 
     // ── Rectification (for R1–R5 types) ──────────────────────────────────────
@@ -80,11 +87,14 @@ public sealed class Invoice : BaseEntity
     private Invoice() { }
 
     // ── Factory ───────────────────────────────────────────────────────────────
+    /// <summary>
+    /// Creates an invoice in Draft status without an invoice number.
+    /// The number is assigned later, atomically, when the invoice is issued.
+    /// </summary>
     public static Invoice Create(
         Guid issuerId,
         Guid customerId,
         string seriesCode,
-        string invoiceNumber,
         InvoiceType invoiceType,
         DateTimeOffset issueDate,
         IEnumerable<InvoiceLine> lines,
@@ -101,8 +111,6 @@ public sealed class Invoice : BaseEntity
             throw new DomainException("INVOICE_ISSUERID_REQUIRED", "IssuerId is required.");
         if (customerId == Guid.Empty)
             throw new DomainException("INVOICE_CUSTOMERID_REQUIRED", "CustomerId is required.");
-        if (string.IsNullOrWhiteSpace(invoiceNumber))
-            throw new DomainException("INVOICE_NUMBER_REQUIRED", "Invoice number is required.");
 
         var isRectifying = invoiceType is InvoiceType.R1 or InvoiceType.R2
             or InvoiceType.R3 or InvoiceType.R4 or InvoiceType.R5;
@@ -131,7 +139,6 @@ public sealed class Invoice : BaseEntity
             IssuerId = issuerId,
             CustomerId = customerId,
             SeriesCode = seriesCode.Trim().ToUpperInvariant(),
-            InvoiceNumber = invoiceNumber.Trim(),
             InvoiceType = invoiceType,
             IssueDate = issueDate,
             OperationDate = operationDate,
@@ -187,25 +194,75 @@ public sealed class Invoice : BaseEntity
 
     public void Cancel()
     {
-        if (Status == InvoiceStatus.Cancelled)
+        if (Status is InvoiceStatus.Cancelled or InvoiceStatus.Rectified)
             throw new DomainException("INVOICE_INVALID_TRANSITION",
-                "Invoice is already cancelled.");
+                $"Invoice is already in terminal state '{Status}'.");
         Status = InvoiceStatus.Cancelled;
+    }
+
+    /// <summary>
+    /// Marks the original invoice as superseded by an R1–R5 rectificativa.
+    /// VERIFACTU: No Anulacion record is created — the rectificativa is the correction
+    /// mechanism. AEAT retains the original record. Only the local status changes.
+    /// </summary>
+    public void MarkAsRectified()
+    {
+        if (Status is InvoiceStatus.Cancelled or InvoiceStatus.Rectified)
+            throw new DomainException("INVOICE_INVALID_TRANSITION",
+                $"Invoice is already in terminal state '{Status}'.");
+        Status = InvoiceStatus.Rectified;
+    }
+
+    /// <summary>
+    /// Assigns the fiscal invoice number. Called atomically inside the Issue transaction,
+    /// before MarkAsIssued(), to guarantee gap-free numbering (RD 1007/2023 Art. 3.9).
+    /// </summary>
+    public void AssignNumber(string invoiceNumber)
+    {
+        if (Status != InvoiceStatus.Draft)
+            throw new DomainException("INVOICE_INVALID_TRANSITION",
+                "Invoice number can only be assigned to a Draft invoice.");
+        if (string.IsNullOrWhiteSpace(invoiceNumber))
+            throw new DomainException("INVOICE_NUMBER_REQUIRED", "Invoice number is required.");
+        if (InvoiceNumber is not null)
+            throw new DomainException("INVOICE_NUMBER_ALREADY_SET",
+                "Invoice number has already been assigned.");
+        InvoiceNumber = invoiceNumber.Trim();
     }
 
     // ── Internal helpers ─────────────────────────────────────────────────────
     private void RecalculateTotals()
     {
-        TotalTaxableBase = _lines.Sum(l => l.TaxableBase);
-        TotalTaxAmount   = _lines.Sum(l => l.TaxAmount);
-        TotalAmount      = _lines.Sum(l => l.TotalAmount);
+        TotalTaxableBase      = _lines.Sum(l => l.TaxableBase);
+        TotalTaxAmount        = _lines.Sum(l => l.TaxAmount);
+        TotalWithholdingAmount = _lines.Sum(l => l.WithholdingAmount);
+        TotalAmount           = _lines.Sum(l => l.TotalAmount);
     }
 
     /// <summary>
     /// LEG-002: Calculates the fiscal retention date from the end of the fiscal year.
     /// CCom Art. 30 requires 6 years from the close of the accounting year (31-Dec).
     /// LGT Art. 66 requires 4 years from the end of the tax period — satisfied by the above.
+    ///
+    /// TZ FIX: converts to Spain local time before extracting the year so that a UTC
+    /// 2024-12-31 23:30 invoice (which is 2025-01-01 01:30 in Spain) uses fiscal year 2025.
     /// </summary>
     private static DateTimeOffset CalculateRetainUntil(DateTimeOffset issueDate)
-        => new DateTimeOffset(issueDate.Year, 12, 31, 23, 59, 59, TimeSpan.Zero).AddYears(6);
+    {
+        // Convert to Spain local time to get the correct fiscal year
+        int fiscalYear;
+        try
+        {
+            var spainZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Madrid");
+            var spainTime = TimeZoneInfo.ConvertTime(issueDate, spainZone);
+            fiscalYear = spainTime.Year;
+        }
+        catch
+        {
+            // Fallback: UTC+1 (CET, Spain winter time — conservative)
+            fiscalYear = issueDate.ToOffset(TimeSpan.FromHours(1)).Year;
+        }
+        // CCom Art. 30: 6 years from end of fiscal year (31-Dec)
+        return new DateTimeOffset(fiscalYear, 12, 31, 23, 59, 59, TimeSpan.Zero).AddYears(6);
+    }
 }

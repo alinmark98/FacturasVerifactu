@@ -5,4 +5,9 @@ namespace Facturas.Application.Queries.GetAuditLogs;
 
 public record GetAuditLogsQuery(
     string EntityType,
-    Guid EntityId) : IRequest<IReadOnlyList<AuditLogDto>>;
+    Guid EntityId,
+    /// <summary>
+    /// The caller's tenant (from JWT). Used to verify the entity belongs to this tenant.
+    /// Null only for SuperAdmin calls (unrestricted access).
+    /// </summary>
+    Guid? CallerTenantId) : IRequest<IReadOnlyList<AuditLogDto>>;

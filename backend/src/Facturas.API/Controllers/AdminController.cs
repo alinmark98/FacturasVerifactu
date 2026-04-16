@@ -28,24 +28,27 @@ namespace Facturas.API.Controllers;
 [Produces("application/json")]
 public sealed class AdminController : ControllerBase
 {
-    private readonly IIssuerRepository    _issuers;
-    private readonly IAuditLogRepository  _auditLogs;
-    private readonly IUnitOfWork          _uow;
-    private readonly FacturasDbContext    _db;
+    private readonly IIssuerRepository      _issuers;
+    private readonly ITenantUserRepository  _tenantUsers;
+    private readonly IAuditLogRepository    _auditLogs;
+    private readonly IUnitOfWork            _uow;
+    private readonly FacturasDbContext      _db;
     private readonly ILogger<AdminController> _logger;
 
     public AdminController(
-        IIssuerRepository   issuers,
-        IAuditLogRepository auditLogs,
-        IUnitOfWork         uow,
-        FacturasDbContext   db,
+        IIssuerRepository     issuers,
+        ITenantUserRepository tenantUsers,
+        IAuditLogRepository   auditLogs,
+        IUnitOfWork           uow,
+        FacturasDbContext     db,
         ILogger<AdminController> logger)
     {
-        _issuers   = issuers;
-        _auditLogs = auditLogs;
-        _uow       = uow;
-        _db        = db;
-        _logger    = logger;
+        _issuers     = issuers;
+        _tenantUsers = tenantUsers;
+        _auditLogs   = auditLogs;
+        _uow         = uow;
+        _db          = db;
+        _logger      = logger;
     }
 
     // ── Platform stats ────────────────────────────────────────────────────────
@@ -59,7 +62,7 @@ public sealed class AdminController : ControllerBase
         var totalIssuers  = await _db.Issuers.CountAsync(i => !i.IsSuperAdmin, ct);
         var activeIssuers = await _db.Issuers.CountAsync(i => !i.IsSuperAdmin && i.IsActive, ct);
         var withCert      = await _db.Issuers.CountAsync(i => !i.IsSuperAdmin && i.CertificateThumbprint != null, ct);
-        var activeSessions= await _issuers.CountActiveSessionsAsync(ct);
+        var activeSessions= await _tenantUsers.CountActiveSessionsAsync(ct);
 
         var totalInvoices    = await _db.Invoices.CountAsync(ct);
         var issuedInvoices   = await _db.Invoices.CountAsync(i => i.Status != Domain.Enums.InvoiceStatus.Draft, ct);
@@ -123,20 +126,24 @@ public sealed class AdminController : ControllerBase
             .Select(g => new { IssuerId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.IssuerId, x => x.Count, ct);
 
+        // Single query: which issuer IDs from this page have at least one active session?
+        var activeSessionIssuerIds = await _tenantUsers
+            .GetIssuerIdsWithActiveSessionsAsync(issuerIds, ct);
+
         var dtos = items.Select(i => new AdminIssuerSummaryDto(
-            Id:             i.Id,
-            TaxId:          i.TaxId,
-            Name:           i.Name,
-            TradeName:      i.TradeName,
-            Email:          i.Email,
-            Phone:          i.Phone,
-            City:           i.City,
-            IsActive:       i.IsActive,
-            HasCertificate: i.CertificateThumbprint is not null,
-            HasActiveSession: i.RefreshTokenHash is not null && i.RefreshTokenExpiresAt > DateTimeOffset.UtcNow,
-            InvoiceCount:   invoiceCounts.GetValueOrDefault(i.Id, 0),
-            CustomerCount:  customerCounts.GetValueOrDefault(i.Id, 0),
-            CreatedAt:      i.CreatedAt
+            Id:               i.Id,
+            TaxId:            i.TaxId,
+            Name:             i.Name,
+            TradeName:        i.TradeName,
+            Email:            i.Email,
+            Phone:            i.Phone,
+            City:             i.City,
+            IsActive:         i.IsActive,
+            HasCertificate:   i.CertificateThumbprint is not null,
+            HasActiveSession: activeSessionIssuerIds.Contains(i.Id),
+            InvoiceCount:     invoiceCounts.GetValueOrDefault(i.Id, 0),
+            CustomerCount:    customerCounts.GetValueOrDefault(i.Id, 0),
+            CreatedAt:        i.CreatedAt
         )).ToList();
 
         return Ok(new PagedResult<AdminIssuerSummaryDto>(dtos, total, page, pageSize));
@@ -171,30 +178,37 @@ public sealed class AdminController : ControllerBase
                 a.IpAddress, a.CreatedAt))
             .ToListAsync(ct);
 
+        var now = DateTimeOffset.UtcNow;
+        var activeSession = await _db.TenantUsers
+            .Where(u => u.IssuerId == id && !u.IsPlatformAdmin
+                     && u.RefreshTokenHash != null && u.RefreshTokenExpiresAt > now)
+            .Select(u => (DateTimeOffset?)u.RefreshTokenExpiresAt)
+            .FirstOrDefaultAsync(ct);
+
         return Ok(new AdminIssuerDetailDto(
-            Id:             issuer.Id,
-            TaxId:          issuer.TaxId,
-            Name:           issuer.Name,
-            TradeName:      issuer.TradeName,
-            Email:          issuer.Email,
-            Phone:          issuer.Phone,
-            Address:        issuer.Address,
-            PostalCode:     issuer.PostalCode,
-            City:           issuer.City,
-            ProvinceCode:   issuer.ProvinceCode,
-            CountryCode:    issuer.CountryCode,
-            IsActive:       issuer.IsActive,
-            HasCertificate: issuer.CertificateThumbprint is not null,
-            CertThumbprint: issuer.CertificateThumbprint,
-            HasActiveSession: issuer.RefreshTokenHash is not null && issuer.RefreshTokenExpiresAt > DateTimeOffset.UtcNow,
-            SessionExpiresAt: issuer.RefreshTokenExpiresAt,
-            InvoiceCount:   invoiceCount,
-            CustomerCount:  customerCount,
-            AcceptedByAeat: acceptedCount,
-            RejectedByAeat: rejectedCount,
-            PendingAeat:    pendingCount,
-            CreatedAt:      issuer.CreatedAt,
-            RecentAuditLogs: lastAuditLogs
+            Id:               issuer.Id,
+            TaxId:            issuer.TaxId,
+            Name:             issuer.Name,
+            TradeName:        issuer.TradeName,
+            Email:            issuer.Email,
+            Phone:            issuer.Phone,
+            Address:          issuer.Address,
+            PostalCode:       issuer.PostalCode,
+            City:             issuer.City,
+            ProvinceCode:     issuer.ProvinceCode,
+            CountryCode:      issuer.CountryCode,
+            IsActive:         issuer.IsActive,
+            HasCertificate:   issuer.CertificateThumbprint is not null,
+            CertThumbprint:   issuer.CertificateThumbprint,
+            HasActiveSession: activeSession is not null,
+            SessionExpiresAt: activeSession,
+            InvoiceCount:     invoiceCount,
+            CustomerCount:    customerCount,
+            AcceptedByAeat:   acceptedCount,
+            RejectedByAeat:   rejectedCount,
+            PendingAeat:      pendingCount,
+            CreatedAt:        issuer.CreatedAt,
+            RecentAuditLogs:  lastAuditLogs
         ));
     }
 
@@ -210,7 +224,7 @@ public sealed class AdminController : ControllerBase
         if (issuer is null) return NotFound();
 
         issuer.Deactivate();
-        issuer.ClearRefreshToken();
+        await _tenantUsers.RevokeAllSessionsForIssuerAsync(id, ct);
 
         _db.AuditLogs.Add(AuditLog.Create(
             entityType: "Issuer",
@@ -274,7 +288,7 @@ public sealed class AdminController : ControllerBase
             i => i.Id == id && !i.IsSuperAdmin, ct);
         if (issuer is null) return NotFound();
 
-        await _issuers.RevokeSessionAsync(id, ct);
+        await _tenantUsers.RevokeAllSessionsForIssuerAsync(id, ct);
 
         _db.AuditLogs.Add(AuditLog.Create(
             entityType: "Issuer",
@@ -306,7 +320,7 @@ public sealed class AdminController : ControllerBase
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> RevokeAllSessions(CancellationToken ct)
     {
-        await _issuers.RevokeAllSessionsAsync(ct);
+        await _tenantUsers.RevokeAllSessionsAsync(ct);
 
         _db.AuditLogs.Add(AuditLog.Create(
             entityType: "Platform",

@@ -36,7 +36,9 @@ async function exportExcel(invoice: InvoiceDetail, issuerName: string) {
   const XLSX = await import('xlsx')
 
   const title = invoiceTypeLabel[invoice.invoiceType] ?? 'FACTURA'
-  const fullNum = `${invoice.seriesCode}-${invoice.invoiceNumber}`
+  const fullNum = invoice.invoiceNumber
+    ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
+    : `BORRADOR`
 
   const rows: (string | number)[][] = [
     [issuerName, '', '', '', '', '', ''],
@@ -81,7 +83,9 @@ async function exportExcel(invoice: InvoiceDetail, issuerName: string) {
 
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, ws, 'Factura')
-  XLSX.writeFile(wb, `factura-${invoice.seriesCode}-${invoice.invoiceNumber}.xlsx`)
+  XLSX.writeFile(wb, invoice.invoiceNumber
+    ? `factura-${invoice.seriesCode}-${invoice.invoiceNumber}.xlsx`
+    : `factura-borrador-${invoice.id.slice(0, 8)}.xlsx`)
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -131,7 +135,9 @@ export default function InvoiceDetailPage() {
   }
 
   const cfg     = statusConfig[invoice.status]
-  const fullNum = `${invoice.seriesCode}-${invoice.invoiceNumber}`
+  const fullNum = invoice.invoiceNumber
+    ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
+    : 'Borrador sin número'
 
   return (
     <>

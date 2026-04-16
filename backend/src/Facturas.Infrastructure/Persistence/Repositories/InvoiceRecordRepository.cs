@@ -43,12 +43,37 @@ public sealed class InvoiceRecordRepository : IInvoiceRecordRepository
             .ToListAsync(ct);
     }
 
+    /// <summary>
+    /// Returns up to 100 Pending records, locking each row with SKIP LOCKED so that
+    /// concurrent worker instances (e.g. Kubernetes replicas) each claim a disjoint set.
+    ///
+    /// MULTI-001 FIX: "SELECT … FOR UPDATE SKIP LOCKED" is the standard PostgreSQL mechanism
+    /// for building distributed work queues. Each replica atomically claims its own batch and
+    /// no two replicas will process the same InvoiceRecord within the same transaction.
+    /// The lock is released when the outer scope's DbContext transaction commits or rolls back.
+    /// </summary>
     public async Task<IReadOnlyList<InvoiceRecord>> GetPendingSubmissionsAsync(CancellationToken ct = default)
-        => await _db.InvoiceRecords
-            .Where(r => r.SubmissionState == SubmissionState.Pending)
-            .OrderBy(r => r.SequenceNumber)
-            .Take(100) // batched processing
+    {
+        // Raw SQL needed: EF Core does not expose FOR UPDATE SKIP LOCKED via LINQ.
+        // The result is still tracked by the DbContext (FromSqlRaw returns tracked entities).
+        // VERIFACTU-002: only submit records for issuers with verifactu_mandatory = true.
+        // This JOIN filters out issuers not yet subject to mandatory submission
+        // (Orden HAC/1177/2024 transitional calendar).
+        const string sql = """
+            SELECT ir.* FROM invoice_records ir
+            JOIN issuers i ON i.id = ir.issuer_id
+            WHERE ir.submission_state = 'Pending'
+              AND i.verifactu_mandatory = true
+            ORDER BY ir.sequence_number
+            LIMIT 100
+            FOR UPDATE OF ir SKIP LOCKED
+            """;
+
+        return await _db.InvoiceRecords
+            .FromSqlRaw(sql)
+            .AsTracking()
             .ToListAsync(ct);
+    }
 
     public Task AddAsync(InvoiceRecord record, CancellationToken ct = default)
     {

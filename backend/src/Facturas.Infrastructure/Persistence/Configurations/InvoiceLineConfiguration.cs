@@ -77,6 +77,18 @@ public sealed class InvoiceLineConfiguration : IEntityTypeConfiguration<InvoiceL
             .HasColumnType("numeric(18,2)")
             .IsRequired();
 
+        builder.Property(x => x.WithholdingRate)
+            .HasColumnName("withholding_rate")
+            .HasColumnType("numeric(7,4)")
+            .IsRequired()
+            .HasDefaultValue(0m);
+
+        builder.Property(x => x.WithholdingAmount)
+            .HasColumnName("withholding_amount")
+            .HasColumnType("numeric(18,2)")
+            .IsRequired()
+            .HasDefaultValue(0m);
+
         builder.Property(x => x.TotalAmount)
             .HasColumnName("total_amount")
             .HasColumnType("numeric(18,2)")

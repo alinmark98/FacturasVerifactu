@@ -21,7 +21,10 @@ public record QuoteDto(
     DateTimeOffset             CreatedAt,
     IReadOnlyList<QuoteLineDto> Lines,
     string                     CustomerName,
-    string                     CustomerTaxId);
+    string                     CustomerTaxId,
+    string                     CustomerAddress,
+    string                     CustomerPostalCode,
+    string                     CustomerCity);
 
 public record QuoteLineDto(
     Guid    Id,

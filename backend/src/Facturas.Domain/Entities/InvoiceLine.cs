@@ -26,7 +26,18 @@ public sealed class InvoiceLine : BaseEntity
     public decimal TaxRate { get; private set; }            // e.g. 21.00
     public decimal TaxAmount { get; private set; }          // TaxableBase * TaxRate / 100
 
-    public decimal TotalAmount { get; private set; }        // TaxableBase + TaxAmount
+    /// <summary>
+    /// IRPF withholding rate (retención) — 0–100 %.
+    /// Applicable to autónomos (typically 15 % or 7 % for new self-employed)
+    /// and professional-service B2B operations (RD 1619/2012 Art. 9).
+    /// Zero for operations that do not carry withholding.
+    /// </summary>
+    public decimal WithholdingRate { get; private set; }    // e.g. 15.00
+
+    /// <summary>Withholding amount = TaxableBase * WithholdingRate / 100.</summary>
+    public decimal WithholdingAmount { get; private set; }
+
+    public decimal TotalAmount { get; private set; }        // TaxableBase + TaxAmount - WithholdingAmount
 
     // ── Navigation ────────────────────────────────────────────────────────────
     public Invoice Invoice { get; private set; } = default!;
@@ -41,7 +52,8 @@ public sealed class InvoiceLine : BaseEntity
         decimal unitPriceWithoutTax,
         TaxType taxType,
         decimal taxRate,
-        decimal discountRate = 0)
+        decimal discountRate = 0,
+        decimal withholdingRate = 0)
     {
         if (quantity <= 0)
             throw new DomainException("LINE_QUANTITY_INVALID", "Quantity must be greater than zero.");
@@ -51,11 +63,14 @@ public sealed class InvoiceLine : BaseEntity
             throw new DomainException("LINE_TAX_RATE_INVALID", "Tax rate must be between 0 and 100.");
         if (discountRate < 0 || discountRate > 100)
             throw new DomainException("LINE_DISCOUNT_RATE_INVALID", "Discount rate must be between 0 and 100.");
+        if (withholdingRate < 0 || withholdingRate > 100)
+            throw new DomainException("LINE_WITHHOLDING_RATE_INVALID", "Withholding rate must be between 0 and 100.");
 
         var gross = Math.Round(quantity * unitPriceWithoutTax, 2, MidpointRounding.AwayFromZero);
         var discountAmt = Math.Round(gross * discountRate / 100m, 2, MidpointRounding.AwayFromZero);
         var taxableBase = gross - discountAmt;
         var taxAmt = Math.Round(taxableBase * taxRate / 100m, 2, MidpointRounding.AwayFromZero);
+        var withholdingAmt = Math.Round(taxableBase * withholdingRate / 100m, 2, MidpointRounding.AwayFromZero);
 
         return new InvoiceLine
         {
@@ -71,7 +86,9 @@ public sealed class InvoiceLine : BaseEntity
             TaxType = taxType,
             TaxRate = taxRate,
             TaxAmount = taxAmt,
-            TotalAmount = taxableBase + taxAmt
+            WithholdingRate = withholdingRate,
+            WithholdingAmount = withholdingAmt,
+            TotalAmount = taxableBase + taxAmt - withholdingAmt
         };
     }
 }

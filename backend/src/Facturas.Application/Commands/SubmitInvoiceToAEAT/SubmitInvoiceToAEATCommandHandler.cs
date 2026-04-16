@@ -85,16 +85,16 @@ public sealed class SubmitInvoiceToAEATCommandHandler
             cert = _certificates.GetByThumbprint(issuer.CertificateThumbprint);
         // cert == null → submission attempted without mTLS (valid on AEAT testing endpoint)
 
-        // Mark as submitted
-        var submittedAt = DateTimeOffset.UtcNow;
-        pendingRecord.MarkSubmitted(submittedAt);
-        invoice.MarkAsSubmitted();
-
-        // Submit to AEAT SOAP endpoint
+        // AEAT-002 FIX: Submit to AEAT FIRST, then transition states based on the response.
+        // MarkSubmitted is called only after we have a definitive response (success or
+        // logical rejection), preventing a crash between MarkSubmitted and SaveChanges
+        // from leaving the record stranded in Submitted state without an AEAT response.
         var result = await _aeatService.SubmitAltaAsync(pendingRecord, cert, ct);
 
-        // Update final state based on AEAT response
         var now = DateTimeOffset.UtcNow;
+        pendingRecord.MarkSubmitted(now);
+        invoice.MarkAsSubmitted();
+
         if (result.Success)
         {
             pendingRecord.MarkAccepted(result.Csv!, result.ResponseJson, now);
@@ -150,7 +150,7 @@ public sealed class SubmitInvoiceToAEATCommandHandler
 
         var contentHash = _hashService.ComputeInvoiceHash(
             issuerTaxId:         issuer.TaxId,
-            invoiceNumber:       invoice.InvoiceNumber,
+            invoiceNumber:       invoice.InvoiceNumber!, // Non-null: Submit only operates on issued invoices
             issueDate:           invoice.IssueDate,
             invoiceType:         invoice.InvoiceType.ToString(),
             totalTaxAmount:      invoice.TotalTaxAmount,
@@ -184,7 +184,7 @@ public sealed class SubmitInvoiceToAEATCommandHandler
 
         var contentJson = JsonSerializer.Serialize(new
         {
-            invoice.InvoiceNumber,
+            InvoiceNumber        = invoice.InvoiceNumber!, // Non-null: Submit only operates on issued invoices
             invoice.SeriesCode,
             InvoiceType          = invoice.InvoiceType.ToString(),
             IssueDate            = invoice.IssueDate.ToString("O"),
@@ -194,7 +194,7 @@ public sealed class SubmitInvoiceToAEATCommandHandler
             CustomerName         = invoice.Customer?.Name  ?? "",
             DescripcionOperacion = !string.IsNullOrWhiteSpace(invoice.Notes)
                                    ? invoice.Notes
-                                   : $"Factura {invoice.InvoiceType} {invoice.InvoiceNumber}",
+                                   : $"Factura {invoice.InvoiceType} {invoice.InvoiceNumber!}",
             invoice.TotalTaxableBase,
             invoice.TotalTaxAmount,
             invoice.TotalAmount,

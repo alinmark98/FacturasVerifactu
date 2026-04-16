@@ -2,6 +2,7 @@ using Facturas.Domain.Entities;
 using Facturas.Domain.Enums;
 using Facturas.Domain.Exceptions;
 using FluentAssertions;
+using Xunit;
 
 namespace Facturas.Tests.Domain;
 
@@ -12,22 +13,23 @@ namespace Facturas.Tests.Domain;
 public sealed class InvoiceLineTests
 {
     [Theory]
-    [InlineData(1,    1000m, 21m, 0m,  1000m,  210m, 1210m)]
-    [InlineData(1,    1000m, 10m, 0m,  1000m,  100m, 1100m)]
-    [InlineData(1,    1000m,  4m, 0m,  1000m,   40m, 1040m)]
-    [InlineData(2,     500m, 21m, 0m,  1000m,  210m, 1210m)]
-    [InlineData(1,     100m, 21m, 10m,   90m,  18.9m, 108.9m)] // con descuento 10%
-    [InlineData(3,    33.33m, 21m, 0m, 99.99m, 21m,   120.99m)] // redondeo AwayFromZero
+    [InlineData(1,    1000.0, 21.0, 0.0,  1000.0,  210.0,   1210.0)]
+    [InlineData(1,    1000.0, 10.0, 0.0,  1000.0,  100.0,   1100.0)]
+    [InlineData(1,    1000.0,  4.0, 0.0,  1000.0,   40.0,   1040.0)]
+    [InlineData(2,     500.0, 21.0, 0.0,  1000.0,  210.0,   1210.0)]
+    [InlineData(1,     100.0, 21.0, 10.0,   90.0,  18.9,    108.9)]   // con descuento 10%
+    [InlineData(3,    33.33,  21.0,  0.0,  99.99,  21.0,    120.99)]  // redondeo AwayFromZero
     public void Create_CalculaImportesCorrectamente(
-        decimal qty, decimal price, decimal taxRate, decimal discountRate,
-        decimal expectedBase, decimal expectedTax, decimal expectedTotal)
+        double qty, double price, double taxRate, double discountRate,
+        double expectedBase, double expectedTax, double expectedTotal)
     {
         var line = InvoiceLine.Create(
-            Guid.NewGuid(), 1, "Test", qty, price, TaxType.IVA, taxRate, discountRate);
+            Guid.NewGuid(), 1, "Test", (decimal)qty, (decimal)price,
+            TaxType.IVA, (decimal)taxRate, (decimal)discountRate);
 
-        line.TaxableBase.Should().Be(expectedBase,    $"base imponible con qty={qty}, price={price}");
-        line.TaxAmount.Should().Be(expectedTax,       $"cuota IVA al {taxRate}%");
-        line.TotalAmount.Should().Be(expectedTotal,   $"total con IVA");
+        line.TaxableBase.Should().Be((decimal)expectedBase,  $"base imponible con qty={qty}, price={price}");
+        line.TaxAmount.Should().Be((decimal)expectedTax,     $"cuota IVA al {taxRate}%");
+        line.TotalAmount.Should().Be((decimal)expectedTotal, $"total con IVA");
     }
 
     [Fact]

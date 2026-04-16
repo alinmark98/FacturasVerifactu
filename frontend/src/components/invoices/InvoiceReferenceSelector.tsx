@@ -57,7 +57,7 @@ export function InvoiceReferenceSelector({ value, onChange, error }: Props) {
             </div>
             <div className="min-w-0">
               <span className="font-semibold text-gray-900 font-mono text-[13px]">
-                {value.seriesCode}-{value.invoiceNumber}
+                {value.invoiceNumber ? `${value.seriesCode}-${value.invoiceNumber}` : 'Sin número'}
               </span>
               <span className="text-gray-400 text-[12px] ml-2">{value.customerName}</span>
             </div>
@@ -116,7 +116,7 @@ export function InvoiceReferenceSelector({ value, onChange, error }: Props) {
                       </div>
                       <div className="text-left min-w-0">
                         <p className="font-semibold text-gray-900 font-mono text-[13px]">
-                          {inv.seriesCode}-{inv.invoiceNumber}
+                          {inv.invoiceNumber ? `${inv.seriesCode}-${inv.invoiceNumber}` : 'Sin número'}
                         </p>
                         <p className="text-[12px] text-gray-400 mt-0.5 truncate">
                           {inv.customerName} · {formatDate(inv.issueDate)}

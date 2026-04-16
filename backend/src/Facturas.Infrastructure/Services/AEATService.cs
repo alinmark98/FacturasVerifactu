@@ -8,6 +8,8 @@ using Facturas.Application.Interfaces;
 using Facturas.Domain.Entities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Polly;
+using Polly.CircuitBreaker;
 
 namespace Facturas.Infrastructure.Services;
 
@@ -31,9 +33,23 @@ public sealed class AEATService : IAEATService
 {
     // Key: certificate thumbprint (lower-case) or "no-cert" for unauthenticated fallback.
     // Value: lazily created, cached HttpClient with the correct mTLS handler.
-    // The HttpClient (and its SocketsHttpHandler) owns the certificate reference; the cert
-    // object lives in memory for the process lifetime alongside the client (EphemeralKeySet).
     private readonly ConcurrentDictionary<string, HttpClient> _clients = new(StringComparer.OrdinalIgnoreCase);
+
+    // Circuit breaker: after 5 consecutive HTTP failures, the circuit opens for 30 s.
+    // This prevents hammering a down AEAT endpoint — the worker's exponential retry
+    // handles per-record retries; this handles sustained outages at the transport level.
+    private readonly ResiliencePipeline _circuitBreaker = new ResiliencePipelineBuilder()
+        .AddCircuitBreaker(new CircuitBreakerStrategyOptions
+        {
+            FailureRatio          = 1.0,          // open after 100 % failures in the window
+            MinimumThroughput     = 5,             // need at least 5 attempts before tripping
+            SamplingDuration      = TimeSpan.FromSeconds(60),
+            BreakDuration         = TimeSpan.FromSeconds(30),
+            ShouldHandle          = new PredicateBuilder()
+                .Handle<HttpRequestException>()
+                .Handle<TaskCanceledException>(),
+        })
+        .Build();
 
     private readonly IConfiguration       _config;
     private readonly ILogger<AEATService> _logger;
@@ -106,17 +122,28 @@ public sealed class AEATService : IAEATService
 
         try
         {
-            using var content = new StringContent(envelope, Encoding.UTF8, "text/xml");
-            content.Headers.Add("SOAPAction", SoapAction);
+            return await _circuitBreaker.ExecuteAsync(async innerCt =>
+            {
+                using var content = new StringContent(envelope, Encoding.UTF8, "text/xml");
+                content.Headers.Add("SOAPAction", SoapAction);
 
-            var response = await client.PostAsync("", content, ct);
-            var body     = await response.Content.ReadAsStringAsync(ct);
+                var response = await client.PostAsync("", content, innerCt);
+                var body     = await response.Content.ReadAsStringAsync(innerCt);
 
-            _logger.LogDebug(
-                "AEAT {Operation} response for record {RecordId}: HTTP {Status}",
-                operation, recordId, (int)response.StatusCode);
+                _logger.LogDebug(
+                    "AEAT {Operation} response for record {RecordId}: HTTP {Status}",
+                    operation, recordId, (int)response.StatusCode);
 
-            return ParseSoapResponse(body);
+                return ParseSoapResponse(body);
+            }, ct);
+        }
+        catch (BrokenCircuitException ex)
+        {
+            _logger.LogWarning(
+                "AEAT circuit breaker is OPEN for record {RecordId}. " +
+                "AEAT endpoint appears to be down — skipping until circuit resets. {Message}",
+                recordId, ex.Message);
+            return Fail("Circuit breaker open — AEAT endpoint unavailable", operation);
         }
         catch (HttpRequestException ex)
         {
@@ -125,7 +152,7 @@ public sealed class AEATService : IAEATService
         }
         catch (TaskCanceledException) when (ct.IsCancellationRequested)
         {
-            throw; // propagate cancellation as-is
+            throw;
         }
         catch (Exception ex)
         {

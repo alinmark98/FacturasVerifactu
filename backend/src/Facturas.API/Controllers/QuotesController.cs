@@ -1,8 +1,10 @@
+using Facturas.Application.Commands.CreateInvoice;
 using Facturas.Application.DTOs;
 using Facturas.Application.Interfaces;
 using Facturas.Domain.Entities;
 using Facturas.Domain.Enums;
 using Facturas.Domain.Exceptions;
+using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Swashbuckle.AspNetCore.Annotations;
@@ -19,17 +21,20 @@ public sealed class QuotesController : ControllerBase
     private readonly IIssuerRepository   _issuers;
     private readonly ICustomerRepository _customers;
     private readonly IUnitOfWork         _uow;
+    private readonly IMediator           _mediator;
 
     public QuotesController(
         IQuoteRepository    quotes,
         IIssuerRepository   issuers,
         ICustomerRepository customers,
-        IUnitOfWork         uow)
+        IUnitOfWork         uow,
+        IMediator           mediator)
     {
         _quotes    = quotes;
         _issuers   = issuers;
         _customers = customers;
         _uow       = uow;
+        _mediator  = mediator;
     }
 
     /// <summary>Creates a new quote in Draft status.</summary>
@@ -40,6 +45,10 @@ public sealed class QuotesController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Create([FromBody] CreateQuoteDto dto, CancellationToken ct)
     {
+        // IDOR fix: IssuerId must match the authenticated tenant (SuperAdmin may pass any)
+        if (!IsSuperAdmin() && dto.IssuerId != GetTenantId())
+            return Forbid();
+
         var issuer = await _issuers.GetByIdAsync(dto.IssuerId, ct)
             ?? throw new DomainException("ISSUER_NOT_FOUND", $"Issuer '{dto.IssuerId}' not found.");
 
@@ -82,6 +91,11 @@ public sealed class QuotesController : ControllerBase
     {
         var quote = await _quotes.GetByIdAsync(id, ct);
         if (quote is null) return NotFound();
+
+        // IDOR guard: verify the caller owns this quote (SuperAdmin bypasses)
+        if (!IsSuperAdmin() && quote.IssuerId != GetTenantId())
+            return NotFound(); // do not reveal existence
+
         return Ok(MapToDto(quote, quote.Lines.ToList(), quote.Customer!));
     }
 
@@ -90,7 +104,7 @@ public sealed class QuotesController : ControllerBase
     [SwaggerOperation(Summary = "List quotes for an issuer (with filters)")]
     [ProducesResponseType(typeof(PaginatedQuotesDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> List(
-        [FromQuery] Guid    issuerId,
+        [FromQuery] Guid    issuerId,    // kept for API compatibility — value is ignored
         [FromQuery] int     page     = 1,
         [FromQuery] int     pageSize = 50,
         [FromQuery] string? search   = null,
@@ -99,6 +113,9 @@ public sealed class QuotesController : ControllerBase
         [FromQuery] DateTimeOffset? dateTo   = null,
         CancellationToken ct = default)
     {
+        // IDOR fix: always use the tenant from the JWT, never the query param
+        var tenantId = IsSuperAdmin() ? issuerId : GetTenantId();
+
         if (pageSize > 200) pageSize = 200;
 
         QuoteStatus? statusFilter = null;
@@ -109,7 +126,7 @@ public sealed class QuotesController : ControllerBase
         }
 
         var (quotes, total) = await _quotes.GetByIssuerFilteredAsync(
-            issuerId, page, pageSize, search, statusFilter, dateFrom, dateTo, ct);
+            tenantId, page, pageSize, search, statusFilter, dateFrom, dateTo, ct);
 
         var dtos = quotes.Select(q => new QuoteListDto(
             q.Id, q.QuoteNumber, q.SeriesCode,
@@ -142,6 +159,9 @@ public sealed class QuotesController : ControllerBase
         var quote = await _quotes.GetByIdAsync(id, ct);
         if (quote is null) return NotFound();
 
+        // IDOR guard
+        if (!IsSuperAdmin() && quote.IssuerId != GetTenantId()) return NotFound();
+
         var customer = await _customers.GetByIdAsync(dto.CustomerId, ct)
             ?? throw new DomainException("CUSTOMER_NOT_FOUND", $"Customer '{dto.CustomerId}' not found.");
 
@@ -172,6 +192,7 @@ public sealed class QuotesController : ControllerBase
     {
         var quote = await _quotes.GetByIdAsync(id, ct);
         if (quote is null) return NotFound();
+        if (!IsSuperAdmin() && quote.IssuerId != GetTenantId()) return NotFound();
         quote.MarkAsSent();
         await _uow.SaveChangesAsync(ct);
         return Ok(MapToDto(quote, quote.Lines.ToList(), quote.Customer!));
@@ -186,6 +207,7 @@ public sealed class QuotesController : ControllerBase
     {
         var quote = await _quotes.GetByIdAsync(id, ct);
         if (quote is null) return NotFound();
+        if (!IsSuperAdmin() && quote.IssuerId != GetTenantId()) return NotFound();
         quote.Accept();
         await _uow.SaveChangesAsync(ct);
         return Ok(MapToDto(quote, quote.Lines.ToList(), quote.Customer!));
@@ -200,6 +222,7 @@ public sealed class QuotesController : ControllerBase
     {
         var quote = await _quotes.GetByIdAsync(id, ct);
         if (quote is null) return NotFound();
+        if (!IsSuperAdmin() && quote.IssuerId != GetTenantId()) return NotFound();
         quote.Reject();
         await _uow.SaveChangesAsync(ct);
         return Ok(MapToDto(quote, quote.Lines.ToList(), quote.Customer!));
@@ -214,6 +237,7 @@ public sealed class QuotesController : ControllerBase
     {
         var quote = await _quotes.GetByIdAsync(id, ct);
         if (quote is null) return NotFound();
+        if (!IsSuperAdmin() && quote.IssuerId != GetTenantId()) return NotFound();
         quote.Cancel();
         await _uow.SaveChangesAsync(ct);
         return NoContent();
@@ -229,6 +253,7 @@ public sealed class QuotesController : ControllerBase
     {
         var quote = await _quotes.GetByIdAsync(id, ct);
         if (quote is null) return NotFound();
+        if (!IsSuperAdmin() && quote.IssuerId != GetTenantId()) return NotFound();
 
         if (quote.Status != QuoteStatus.Draft && quote.Status != QuoteStatus.Cancelled)
             throw new DomainException("QUOTE_DELETE_FORBIDDEN",
@@ -237,6 +262,96 @@ public sealed class QuotesController : ControllerBase
         await _quotes.DeleteAsync(id, ct);
         await _uow.SaveChangesAsync(ct);
         return NoContent();
+    }
+
+    /// <summary>
+    /// Creates a Draft invoice from an Accepted quote.
+    /// All lines are copied verbatim; the invoice number is assigned later when the invoice is issued.
+    /// </summary>
+    [HttpPost("{id:guid}/convert-to-invoice")]
+    [SwaggerOperation(Summary = "Convert an accepted quote to a Draft invoice")]
+    [ProducesResponseType(typeof(InvoiceDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> ConvertToInvoice(
+        Guid id,
+        [FromBody] ConvertQuoteToInvoiceDto dto,
+        CancellationToken ct)
+    {
+        var quote = await _quotes.GetByIdAsync(id, ct);
+        if (quote is null) return NotFound();
+        if (!IsSuperAdmin() && quote.IssuerId != GetTenantId()) return NotFound();
+
+        if (quote.Status != QuoteStatus.Accepted)
+            return UnprocessableEntity(new ProblemDetails
+            {
+                Title  = "QUOTE_NOT_ACCEPTED",
+                Detail = "Solo se pueden convertir presupuestos en estado Aceptado."
+            });
+
+        var lineDtos = quote.Lines
+            .OrderBy(l => l.LineNumber)
+            .Select(l => new CreateInvoiceLineDto(
+                Description:         l.Description,
+                Quantity:            l.Quantity,
+                UnitPriceWithoutTax: l.UnitPriceWithoutTax,
+                TaxType:             l.TaxType,
+                TaxRate:             l.TaxRate,
+                DiscountRate:        l.DiscountRate,
+                WithholdingRate:     0m))
+            .ToList();
+
+        var createDto = new CreateInvoiceDto(
+            IssuerId:      quote.IssuerId,
+            CustomerId:    quote.CustomerId,
+            SeriesCode:    dto.SeriesCode,
+            InvoiceType:   dto.InvoiceType,
+            IssueDate:     dto.IssueDate ?? DateTimeOffset.UtcNow,
+            Lines:         lineDtos,
+            OperationDate: quote.OperationDate,
+            CurrencyCode:  quote.CurrencyCode,
+            ExchangeRate:  quote.ExchangeRate,
+            Notes:         quote.Notes);
+
+        var command = new CreateInvoiceCommand(createDto, GetUserId(), GetUserEmail(), GetIpAddress());
+        var result  = await _mediator.Send(command, ct);
+
+        // CreatedAtAction pointing at InvoicesController.GetById
+        return CreatedAtAction("GetById", "Invoices", new { id = result.Id }, result);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Returns the tenant ID from the JWT "tenantId" claim.
+    /// Falls back to the NameIdentifier (sub) claim for backwards compatibility.
+    /// </summary>
+    private Guid GetTenantId()
+    {
+        var v = User.FindFirst("tenantId")?.Value
+             ?? User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        return Guid.TryParse(v, out var g) ? g : Guid.Empty;
+    }
+
+    private bool IsSuperAdmin()
+        => User.IsInRole("SuperAdmin");
+
+    private string GetUserId()
+        => User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+        ?? User.FindFirst("sub")?.Value
+        ?? "anonymous";
+
+    private string GetUserEmail()
+        => User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value
+        ?? User.FindFirst("email")?.Value
+        ?? "unknown@unknown.com";
+
+    private string? GetIpAddress()
+    {
+        var forwarded = HttpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(forwarded))
+            return forwarded.Split(',')[0].Trim();
+        return HttpContext.Connection.RemoteIpAddress?.ToString();
     }
 
     // ── Mapping ───────────────────────────────────────────────────────────────
@@ -259,6 +374,14 @@ public sealed class QuotesController : ControllerBase
             quote.OperationDate, quote.CurrencyCode, quote.ExchangeRate,
             quote.TotalTaxableBase, quote.TotalTaxAmount, quote.TotalAmount,
             quote.Notes, quote.CreatedAt, lineDtos,
-            customer.Name, customer.TaxId);
+            customer.Name, customer.TaxId,
+            customer.Address ?? "", customer.PostalCode ?? "", customer.City ?? "");
     }
 }
+
+// ── DTOs ─────────────────────────────────────────────────────────────────────
+
+public record ConvertQuoteToInvoiceDto(
+    string      SeriesCode,
+    InvoiceType InvoiceType   = InvoiceType.F1,
+    DateTimeOffset? IssueDate = null);

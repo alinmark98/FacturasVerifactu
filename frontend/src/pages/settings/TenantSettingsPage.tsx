@@ -15,7 +15,9 @@ import {
   Building2,
   Paintbrush,
   Lock,
+  Users,
 } from 'lucide-react'
+import TeamTab from './TeamTab'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { useAuthStore } from '../../store/authStore'
@@ -125,12 +127,13 @@ function daysUntil(iso?: string): number | null {
   return Math.floor(diff / (1000 * 60 * 60 * 24))
 }
 
-type Tab = 'empresa' | 'apariencia' | 'seguridad'
+type Tab = 'empresa' | 'apariencia' | 'seguridad' | 'equipo'
 
 const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: 'empresa',    label: 'Empresa',    icon: Building2  },
   { id: 'apariencia', label: 'Apariencia', icon: Paintbrush },
   { id: 'seguridad',  label: 'Seguridad',  icon: Lock       },
+  { id: 'equipo',     label: 'Equipo',     icon: Users      },
 ]
 
 // ── Main component ────────────────────────────────────────────────────────────
@@ -708,6 +711,9 @@ export default function TenantSettingsPage() {
           </div>
         </div>
       )}
+
+      {/* ── Tab: Equipo ───────────────────────────────────────────────────────── */}
+      {activeTab === 'equipo' && <TeamTab />}
     </div>
   )
 }

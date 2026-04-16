@@ -74,7 +74,7 @@ public sealed class CancelInvoiceCommandHandler : IRequestHandler<CancelInvoiceC
 
             var contentHash = _hashService.ComputeInvoiceHash(
                 issuerTaxId:         issuer.TaxId,
-                invoiceNumber:       invoice.InvoiceNumber,
+                invoiceNumber:       invoice.InvoiceNumber!, // Non-null: Cancel only reaches here for issued invoices
                 issueDate:           invoice.IssueDate,
                 invoiceType:         invoice.InvoiceType.ToString(),
                 totalTaxAmount:      invoice.TotalTaxAmount,
@@ -98,7 +98,7 @@ public sealed class CancelInvoiceCommandHandler : IRequestHandler<CancelInvoiceC
 
             var contentJson = JsonSerializer.Serialize(new
             {
-                invoice.InvoiceNumber,
+                InvoiceNumber = invoice.InvoiceNumber!, // Non-null: Cancel VeriFactu path only for issued invoices
                 invoice.SeriesCode,
                 IssueDate            = invoice.IssueDate.ToString("O"),
                 IssuerTaxId          = issuer.TaxId,

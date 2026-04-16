@@ -107,6 +107,7 @@ interface PdfConfig {
   issueDate:           string
   extraDate?:          { label: string; value: string }
   rectificationReason?: string
+  customerSectionLabel?: string
   customerName:        string
   customerTaxId:       string
   customerAddress?:    string
@@ -140,6 +141,7 @@ async function buildPdfAsync(config: PdfConfig): Promise<any> {
   const {
     title, typeDesc, typeCode, fullNumber, issueDate, extraDate,
     rectificationReason,
+    customerSectionLabel = 'FACTURADO A',
     customerName, customerTaxId,
     customerAddress, customerPostalCode, customerCity,
     lines, totalTaxableBase, totalTaxAmount, totalAmount,
@@ -240,8 +242,15 @@ async function buildPdfAsync(config: PdfConfig): Promise<any> {
   }
 
   // Invoice title (left side, vertically centered with card)
+  // Auto-scale font so the title never overlaps the meta card.
+  const maxTitleW = metaCardX - ML - 10   // gap of 10mm before the card
   setFont('bold')
-  doc.setFontSize(26)
+  let titleFontSize = 26
+  doc.setFontSize(titleFontSize)
+  while (doc.getTextWidth(title) > maxTitleW && titleFontSize > 14) {
+    titleFontSize -= 0.5
+    doc.setFontSize(titleFontSize)
+  }
   color(doc, NAVY)
   doc.text(title, ML, y + 8)
 
@@ -268,7 +277,7 @@ async function buildPdfAsync(config: PdfConfig): Promise<any> {
   doc.setFontSize(7)
   setFont('bold')
   color(doc, GRAY)
-  doc.text('FACTURADO A', ML, y)
+  doc.text(customerSectionLabel, ML, y)
   y += 5
 
   setFont('bold')
@@ -324,11 +333,17 @@ async function buildPdfAsync(config: PdfConfig): Promise<any> {
     columnStyles: {
       0: { cellWidth: 'auto',  halign: 'left'  },
       1: { cellWidth: 13,      halign: 'right' },
-      2: { cellWidth: 22,      halign: 'right' },
+      2: { cellWidth: 25,      halign: 'right' },
       3: { cellWidth: 13,      halign: 'right' },
-      4: { cellWidth: 22,      halign: 'right' },
+      4: { cellWidth: 28,      halign: 'right' },
       5: { cellWidth: 12,      halign: 'right' },
-      6: { cellWidth: 22,      halign: 'right' },
+      6: { cellWidth: 28,      halign: 'right' },
+    },
+    // headStyles can override columnStyles halign — force it explicitly per column
+    didParseCell: (data: any) => {
+      if (data.section === 'head') {
+        data.cell.styles.halign = data.column.index === 0 ? 'left' : 'right'
+      }
     },
     margin: { left: ML, right: ML },
   })
@@ -494,7 +509,9 @@ export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string)
       title:               INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA',
       typeDesc:            INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura',
       typeCode:            invoice.invoiceType,
-      fullNumber:          `${invoice.seriesCode}-${invoice.invoiceNumber}`,
+      fullNumber:          invoice.invoiceNumber
+                             ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
+                             : 'BORRADOR',
       issueDate:           invoice.issueDate,
       extraDate:           invoice.operationDate
                              ? { label: 'Operación', value: invoice.operationDate }
@@ -516,7 +533,10 @@ export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string)
       aeatCsv:             undefined,
     })
 
-    doc.save(`factura-${invoice.seriesCode}-${invoice.invoiceNumber}.pdf`)
+    const filename = invoice.invoiceNumber
+      ? `factura-${invoice.seriesCode}-${invoice.invoiceNumber}.pdf`
+      : `factura-borrador-${invoice.id.slice(0, 8)}.pdf`
+    doc.save(filename)
   } catch (err) {
     console.error('PDF generation failed:', err)
     alert('No se pudo generar el PDF.')
@@ -536,7 +556,9 @@ export async function buildInvoicePdfBlob(invoice: InvoiceDetail, issuerId: stri
     title:               INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA',
     typeDesc:            INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura',
     typeCode:            invoice.invoiceType,
-    fullNumber:          `${invoice.seriesCode}-${invoice.invoiceNumber}`,
+    fullNumber:          invoice.invoiceNumber
+                           ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
+                           : 'BORRADOR',
     issueDate:           invoice.issueDate,
     extraDate:           invoice.operationDate
                            ? { label: 'Operación', value: invoice.operationDate }
@@ -569,23 +591,27 @@ export async function exportQuotePdf(quote: QuoteDetail, issuerId: string): Prom
     ])
 
     const doc = await buildPdfAsync({
-      title:             'PRESUPUESTO',
-      typeDesc:          'Presupuesto',
-      typeCode:          '',
-      fullNumber:        `${quote.seriesCode}-${quote.quoteNumber}`,
-      issueDate:         quote.issueDate,
-      extraDate:         quote.expiryDate
-                           ? { label: 'Válido hasta', value: quote.expiryDate }
-                           : undefined,
-      customerName:      quote.customerName,
-      customerTaxId:     quote.customerTaxId,
-      lines:             quote.lines,
-      totalTaxableBase:  quote.totalTaxableBase,
-      totalTaxAmount:    quote.totalTaxAmount,
-      totalAmount:       quote.totalAmount,
-      notes:             quote.notes,
-      issuerProfile:     profileResult,
-      logoData:          logoResult.logoBase64,
+      title:                'PRESUPUESTO',
+      typeDesc:             'Presupuesto',
+      typeCode:             '',
+      fullNumber:           `${quote.seriesCode}-${quote.quoteNumber}`,
+      issueDate:            quote.issueDate,
+      extraDate:            quote.expiryDate
+                              ? { label: 'Válido hasta', value: quote.expiryDate }
+                              : undefined,
+      customerSectionLabel: 'PRESUPUESTADO A',
+      customerName:         quote.customerName,
+      customerTaxId:        quote.customerTaxId,
+      customerAddress:      quote.customerAddress || undefined,
+      customerPostalCode:   quote.customerPostalCode || undefined,
+      customerCity:         quote.customerCity || undefined,
+      lines:                quote.lines,
+      totalTaxableBase:     quote.totalTaxableBase,
+      totalTaxAmount:       quote.totalTaxAmount,
+      totalAmount:          quote.totalAmount,
+      notes:                quote.notes,
+      issuerProfile:        profileResult,
+      logoData:             logoResult.logoBase64,
     })
 
     doc.save(`presupuesto-${quote.seriesCode}-${quote.quoteNumber}.pdf`)
@@ -602,23 +628,27 @@ export async function buildQuotePdfBlob(quote: QuoteDetail, issuerId: string): P
   ])
 
   const doc = await buildPdfAsync({
-    title:             'PRESUPUESTO',
-    typeDesc:          'Presupuesto',
-    typeCode:          '',
-    fullNumber:        `${quote.seriesCode}-${quote.quoteNumber}`,
-    issueDate:         quote.issueDate,
-    extraDate:         quote.expiryDate
-                         ? { label: 'Válido hasta', value: quote.expiryDate }
-                         : undefined,
-    customerName:      quote.customerName,
-    customerTaxId:     quote.customerTaxId,
-    lines:             quote.lines,
-    totalTaxableBase:  quote.totalTaxableBase,
-    totalTaxAmount:    quote.totalTaxAmount,
-    totalAmount:       quote.totalAmount,
-    notes:             quote.notes,
-    issuerProfile:     profileResult,
-    logoData:          logoResult.logoBase64,
+    title:                'PRESUPUESTO',
+    typeDesc:             'Presupuesto',
+    typeCode:             '',
+    fullNumber:           `${quote.seriesCode}-${quote.quoteNumber}`,
+    issueDate:            quote.issueDate,
+    extraDate:            quote.expiryDate
+                            ? { label: 'Válido hasta', value: quote.expiryDate }
+                            : undefined,
+    customerSectionLabel: 'PRESUPUESTADO A',
+    customerName:         quote.customerName,
+    customerTaxId:        quote.customerTaxId,
+    customerAddress:      quote.customerAddress || undefined,
+    customerPostalCode:   quote.customerPostalCode || undefined,
+    customerCity:         quote.customerCity || undefined,
+    lines:                quote.lines,
+    totalTaxableBase:     quote.totalTaxableBase,
+    totalTaxAmount:       quote.totalTaxAmount,
+    totalAmount:          quote.totalAmount,
+    notes:                quote.notes,
+    issuerProfile:        profileResult,
+    logoData:             logoResult.logoBase64,
   })
 
   return doc.output('blob') as Blob

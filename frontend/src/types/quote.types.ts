@@ -37,6 +37,9 @@ export interface QuoteDetail {
   lines: QuoteLineSummary[]
   customerName: string
   customerTaxId: string
+  customerAddress: string
+  customerPostalCode: string
+  customerCity: string
 }
 
 export interface QuoteSummary {

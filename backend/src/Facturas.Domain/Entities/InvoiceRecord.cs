@@ -163,7 +163,26 @@ public sealed class InvoiceRecord : BaseEntity
     /// <summary>
     /// LEG-002 FIX: CCom Art. 30 requires retention for 6 years from the close
     /// of the accounting year (31-Dec) in which the invoice was issued.
+    ///
+    /// TZ FIX: converts to Spain local time before extracting the year so that a UTC
+    /// 2024-12-31 23:30 invoice (which is 2025-01-01 01:30 in Spain) uses fiscal year 2025.
     /// </summary>
     private static DateTimeOffset CalculateRetainUntil(DateTimeOffset issueDate)
-        => new DateTimeOffset(issueDate.Year, 12, 31, 23, 59, 59, TimeSpan.Zero).AddYears(6);
+    {
+        // Convert to Spain local time to get the correct fiscal year
+        int fiscalYear;
+        try
+        {
+            var spainZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Madrid");
+            var spainTime = TimeZoneInfo.ConvertTime(issueDate, spainZone);
+            fiscalYear = spainTime.Year;
+        }
+        catch
+        {
+            // Fallback: UTC+1 (CET, Spain winter time — conservative)
+            fiscalYear = issueDate.ToOffset(TimeSpan.FromHours(1)).Year;
+        }
+        // CCom Art. 30: 6 years from end of fiscal year (31-Dec)
+        return new DateTimeOffset(fiscalYear, 12, 31, 23, 59, 59, TimeSpan.Zero).AddYears(6);
+    }
 }

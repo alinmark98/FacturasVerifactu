@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Facturas.Application.Interfaces;
 using Facturas.Domain.Entities;
 using Facturas.Domain.Exceptions;
@@ -22,16 +23,26 @@ public sealed class CustomersController : ControllerBase
         _uow       = uow;
     }
 
+    /// <summary>Returns the authenticated user's tenant ID from the JWT claim.</summary>
+    private bool TryGetTenantId(out Guid tenantId)
+    {
+        var raw = User.FindFirstValue("tenantId");
+        return Guid.TryParse(raw, out tenantId);
+    }
+
     [HttpPost]
-    [SwaggerOperation(Summary = "Create a new customer")]
+    [SwaggerOperation(Summary = "Create a new customer for the authenticated tenant")]
     [ProducesResponseType(typeof(CustomerResponseDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Create([FromBody] CreateCustomerDto dto, CancellationToken ct)
     {
+        if (!TryGetTenantId(out var tenantId)) return Unauthorized();
+
         var customer = Customer.Create(
-            dto.IssuerId, dto.TaxId, dto.Name,
-            dto.Address    ?? "",
-            dto.PostalCode ?? "",
-            dto.City       ?? "",
+            tenantId, dto.TaxId, dto.Name,
+            dto.Address      ?? "",
+            dto.PostalCode   ?? "",
+            dto.City         ?? "",
             dto.ProvinceCode ?? "",
             dto.Email,
             dto.TradeName, dto.Phone,
@@ -47,21 +58,32 @@ public sealed class CustomersController : ControllerBase
     [SwaggerOperation(Summary = "Get customer by ID")]
     [ProducesResponseType(typeof(CustomerResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
     {
+        if (!TryGetTenantId(out var tenantId)) return Unauthorized();
+
         var customer = await _customers.GetByIdAsync(id, ct);
-        return customer is null ? NotFound() : Ok(MapToDto(customer));
+        if (customer is null) return NotFound();
+
+        // IDOR guard: only the owning tenant (or SuperAdmin) may access this customer
+        if (!User.IsInRole("SuperAdmin") && customer.IssuerId != tenantId)
+            return NotFound(); // Return 404 instead of 403 to avoid confirming existence
+
+        return Ok(MapToDto(customer));
     }
 
     [HttpGet]
-    [SwaggerOperation(Summary = "List customers for an issuer (optional search)")]
+    [SwaggerOperation(Summary = "List customers for the authenticated tenant (optional search)")]
     [ProducesResponseType(typeof(IReadOnlyList<CustomerResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> List(
-        [FromQuery] Guid    issuerId,
-        [FromQuery] string? search   = null,
-        CancellationToken   ct       = default)
+        [FromQuery] string? search = null,
+        CancellationToken   ct     = default)
     {
-        var list = await _customers.GetByIssuerAsync(issuerId, search, ct);
+        if (!TryGetTenantId(out var tenantId)) return Unauthorized();
+
+        var list = await _customers.GetByIssuerAsync(tenantId, search, ct);
         return Ok(list.Select(MapToDto));
     }
 
@@ -69,19 +91,26 @@ public sealed class CustomersController : ControllerBase
     [SwaggerOperation(Summary = "Update customer details")]
     [ProducesResponseType(typeof(CustomerResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> Update(
         Guid id,
         [FromBody] UpdateCustomerDto dto,
         CancellationToken ct)
     {
+        if (!TryGetTenantId(out var tenantId)) return Unauthorized();
+
         var customer = await _customers.GetByIdAsync(id, ct);
         if (customer is null) return NotFound();
 
+        // IDOR guard: only the owning tenant (or SuperAdmin) may modify this customer
+        if (!User.IsInRole("SuperAdmin") && customer.IssuerId != tenantId)
+            return NotFound();
+
         customer.Update(
             dto.Name,
-            dto.Address    ?? customer.Address,
-            dto.PostalCode ?? customer.PostalCode,
-            dto.City       ?? customer.City,
+            dto.Address      ?? customer.Address,
+            dto.PostalCode   ?? customer.PostalCode,
+            dto.City         ?? customer.City,
             dto.ProvinceCode ?? customer.ProvinceCode,
             dto.Email,
             dto.TradeName,
@@ -104,6 +133,44 @@ public sealed class CustomersController : ControllerBase
         if (!found) return NotFound();
 
         await _uow.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// GDPR Art. 17 — Right to Erasure (derecho al olvido).
+    ///
+    /// Anonymizes non-fiscal personal data (email, phone, trade name) for a customer.
+    /// Fiscally mandatory data (TaxId, Name, Address) is preserved for the 6-year
+    /// legal retention period (CCom Art. 30). The customer is deactivated.
+    ///
+    /// This operation is irreversible.
+    /// </summary>
+    [HttpPost("{id:guid}/anonymize")]
+    [SwaggerOperation(
+        Summary = "Anonymize customer (GDPR Art. 17 — Right to Erasure)",
+        Description =
+            "Clears non-fiscal personal data (email, phone, trade name). " +
+            "Fiscally required fields are retained for the mandatory 6-year period. " +
+            "The operation is irreversible. Only the owning issuer can anonymize its customers.")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> Anonymize(Guid id, CancellationToken ct)
+    {
+        var rawTenantId = User.FindFirstValue("tenantId")
+                       ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(rawTenantId, out var tenantId)) return Unauthorized();
+
+        var customer = await _customers.GetByIdAsync(id, ct);
+        if (customer is null) return NotFound();
+
+        // IDOR guard: only the owning issuer (or SuperAdmin) can anonymize
+        if (!User.IsInRole("SuperAdmin") && customer.IssuerId != tenantId)
+            return Forbid();
+
+        customer.Anonymize();
+        await _uow.SaveChangesAsync(ct);
+
         return NoContent();
     }
 

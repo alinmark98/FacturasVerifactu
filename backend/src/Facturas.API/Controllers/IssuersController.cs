@@ -390,6 +390,31 @@ public sealed class IssuersController : ControllerBase
         return Ok(new LogoResponseDto(issuer.LogoBase64));
     }
 
+    /// <summary>
+    /// Configures whether this issuer is subject to mandatory VeriFactu AEAT submission.
+    /// Orden HAC/1177/2024 defines a phased rollout — issuers below the threshold
+    /// may set this to false to maintain a local hash chain without AEAT submission.
+    ///
+    /// Only SuperAdmins can change this setting.
+    /// </summary>
+    [HttpPut("{id:guid}/verifactu-mode")]
+    [Authorize(Roles = "SuperAdmin")]
+    [SwaggerOperation(Summary = "Configure VeriFactu mandatory mode per issuer (SuperAdmin only)")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SetVeriFactuMode(
+        Guid id,
+        [FromBody] SetVeriFactuModeDto dto,
+        CancellationToken ct)
+    {
+        var issuer = await _issuers.GetByIdAsync(id, ct);
+        if (issuer is null) return NotFound();
+
+        issuer.SetVeriFactuMode(dto.Mandatory);
+        await _uow.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
     private static IssuerResponseDto MapToDto(Issuer i) => new(
         i.Id, i.TaxId, i.Name, i.TradeName,
         i.Address, i.PostalCode, i.City,
@@ -451,6 +476,14 @@ public record ConfigureCertificateDto(
 
 public record SetLogoDto(string? LogoBase64);
 public record LogoResponseDto(string? LogoBase64);
+
+/// <summary>Body for PUT /issuers/{id}/verifactu-mode</summary>
+public record SetVeriFactuModeDto(
+    /// <summary>
+    /// true  = auto-submit to AEAT (VERI*FACTU=S) — default.
+    /// false = maintain local hash chain only (VERI*FACTU=N).
+    /// </summary>
+    bool Mandatory);
 
 public record CertificateStatusDto(
     bool            IsConfigured,

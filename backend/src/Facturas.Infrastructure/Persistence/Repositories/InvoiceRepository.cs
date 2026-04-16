@@ -59,7 +59,7 @@ public sealed class InvoiceRepository : IInvoiceRepository
         {
             var term = search.Trim().ToLower();
             query = query.Where(i =>
-                i.InvoiceNumber.ToLower().Contains(term) ||
+                (i.InvoiceNumber != null && i.InvoiceNumber.ToLower().Contains(term)) ||
                 i.Customer.Name.ToLower().Contains(term) ||
                 i.Customer.TaxId.ToLower().Contains(term));
         }

@@ -8,6 +8,7 @@ export interface AuthUser {
   tenantId: string
   tenantName: string
   roles: string[]
+  emailConfirmed: boolean
 }
 
 export const isSuperAdmin = (user: AuthUser | null): boolean =>

@@ -27,7 +27,7 @@ async function zipBlobs(entries: { blob: Blob; filename: string }[], zipName: st
 
 export interface InvoiceRef {
   id:            string
-  invoiceNumber: string
+  invoiceNumber: string | null  // null for Drafts — only issued invoices should be bulk-downloaded
   seriesCode:    string
   status:        string
 }
@@ -46,7 +46,9 @@ export async function bulkDownloadInvoicesPdf(
   const entries  = await Promise.all(
     invoices.map(async (inv) => ({
       blob:     await buildInvoicePdfBlob(inv, issuerId),
-      filename: `factura-${inv.seriesCode}-${inv.invoiceNumber}.pdf`,
+      filename: inv.invoiceNumber
+        ? `factura-${inv.seriesCode}-${inv.invoiceNumber}.pdf`
+        : `factura-borrador-${inv.id.slice(0, 8)}.pdf`,
     })),
   )
   if (entries.length === 1) {
@@ -67,7 +69,9 @@ export async function bulkDownloadInvoicesXml(refs: InvoiceRef[]): Promise<void>
 
   const entries = xmlStrings.map((xml, i) => ({
     blob:     new Blob([xml], { type: 'application/xml' }),
-    filename: `factura-${xmlRefs[i].seriesCode}-${xmlRefs[i].invoiceNumber}.xml`,
+    filename: xmlRefs[i].invoiceNumber
+      ? `factura-${xmlRefs[i].seriesCode}-${xmlRefs[i].invoiceNumber}.xml`
+      : `factura-${xmlRefs[i].id.slice(0, 8)}.xml`,
   }))
 
   if (entries.length === 1) {

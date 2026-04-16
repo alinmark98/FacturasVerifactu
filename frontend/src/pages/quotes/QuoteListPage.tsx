@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { SlidersHorizontal, X, ChevronLeft, ChevronRight, FileDown, Loader2 } from 'lucide-react'
+import { SlidersHorizontal, X, ChevronLeft, ChevronRight, FileDown, Loader2, Trash2 } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
-import { useQuotes } from '../../hooks/useQuotes'
+import { useQuotes, useDeleteQuote } from '../../hooks/useQuotes'
 import { useAuthStore } from '../../store/authStore'
 import { formatEuro, formatDate } from '../../utils/formatters'
 import { bulkDownloadQuotesPdf, type QuoteRef } from '../../utils/bulkDownload'
@@ -20,12 +20,12 @@ const STATUS_OPTIONS = [
   { value: 'Cancelled',  label: 'Anulados'   },
 ]
 
-const statusConfig: Record<QuoteStatus, { label: string; bg: string; text: string }> = {
-  Draft:     { label: 'Borrador',   bg: 'bg-surface-container-high',        text: 'text-on-surface-variant' },
-  Sent:      { label: 'Enviado',    bg: 'bg-tertiary-fixed',                 text: 'text-on-tertiary-fixed-variant' },
-  Accepted:  { label: 'Aceptado',   bg: 'bg-primary-fixed',                  text: 'text-on-primary-fixed-variant' },
-  Rejected:  { label: 'Rechazado',  bg: 'bg-error-container',                text: 'text-on-error-container' },
-  Cancelled: { label: 'Anulado',    bg: 'bg-error-container',                text: 'text-on-error-container' },
+const statusConfig: Record<QuoteStatus, { label: string; bg: string; text: string; dot: string }> = {
+  Draft:     { label: 'Borrador',  bg: 'bg-gray-100',   text: 'text-gray-500',    dot: 'bg-gray-400'    },
+  Sent:      { label: 'Enviado',   bg: 'bg-blue-50',    text: 'text-blue-700',    dot: 'bg-blue-500'    },
+  Accepted:  { label: 'Aceptado',  bg: 'bg-emerald-50', text: 'text-emerald-700', dot: 'bg-emerald-500' },
+  Rejected:  { label: 'Rechazado', bg: 'bg-red-50',     text: 'text-red-700',     dot: 'bg-red-500'     },
+  Cancelled: { label: 'Anulado',   bg: 'bg-amber-50',   text: 'text-amber-700',   dot: 'bg-amber-500'   },
 }
 
 function fmtFilterDate(iso: string) {
@@ -54,6 +54,7 @@ export default function QuoteListPage() {
   const [page,         setPage]         = useState(1)
   const [selectedIds,  setSelectedIds]  = useState<Set<string>>(new Set())
   const [downloading,  setDownloading]  = useState(false)
+  const [deleting,     setDeleting]     = useState(false)
 
   const activeFilterCount = [statusFilter, dateFrom, dateTo].filter(Boolean).length
 
@@ -104,9 +105,38 @@ export default function QuoteListPage() {
     }
   }
 
+  const deleteQuote  = useDeleteQuote()
+
   const selectedRefs = items
     .filter((q) => selectedIds.has(q.id))
     .map(toRef)
+
+  // Only Draft/Cancelled can be deleted (backend enforces this too)
+  const deletableIds = items
+    .filter((q) => selectedIds.has(q.id) && (q.status === 'Draft' || q.status === 'Cancelled'))
+    .map((q) => q.id)
+
+  async function handleBulkDelete() {
+    if (!selectedIds.size) return
+    const nonDeletable = selectedIds.size - deletableIds.length
+    if (!deletableIds.length) {
+      alert('Los presupuestos seleccionados no se pueden eliminar. Solo se pueden borrar presupuestos en estado Borrador o Anulado.')
+      return
+    }
+    const msg = nonDeletable > 0
+      ? `Se eliminarán ${deletableIds.length} presupuesto(s) en borrador/anulado. Los ${nonDeletable} restante(s) no se pueden borrar y se omitirán. ¿Continuar?`
+      : `¿Eliminar ${deletableIds.length} presupuesto(s)? Esta acción no se puede deshacer.`
+    if (!window.confirm(msg)) return
+    setDeleting(true)
+    try {
+      await Promise.all(deletableIds.map((id) => deleteQuote.mutateAsync(id)))
+      setSelectedIds(new Set())
+    } catch {
+      alert('Error al eliminar algunos presupuestos.')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   async function handleBulkPdf() {
     if (!selectedRefs.length) return
@@ -265,9 +295,9 @@ export default function QuoteListPage() {
       ) : (
         <>
           <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5 shadow-[0_4px_20px_rgba(0,0,0,0.02)] overflow-hidden">
-            {/* Header row */}
-            <div className="grid grid-cols-[auto_auto_2fr_1fr_1fr_1fr_auto_auto] gap-4 px-6 py-3 border-b border-outline-variant/10">
-              <div className="flex items-center">
+            {/* Header row — columns: checkbox | avatar-space | cliente | número | emisión | vencimiento | estado | total */}
+            <div className="grid grid-cols-[2.5rem_2.5rem_1fr_9rem_9rem_9rem_9rem_9rem] items-center px-4 py-3 border-b border-outline-variant/10">
+              <div className="flex items-center justify-center">
                 <input
                   type="checkbox"
                   checked={allSelected}
@@ -277,9 +307,17 @@ export default function QuoteListPage() {
                   className="h-4 w-4 rounded border-outline-variant/40 text-primary accent-primary cursor-pointer"
                 />
               </div>
-              {['', 'Cliente', 'Número', 'Emisión', 'Vencimiento', 'Estado', 'Total'].map((h) => (
-                <span key={h} className="text-[0.6875rem] font-semibold text-on-surface-variant uppercase tracking-wider">
-                  {h}
+              <div />
+              {[
+                { label: 'Cliente',      align: 'text-left'   },
+                { label: 'Número',       align: 'text-center' },
+                { label: 'Emisión',      align: 'text-center' },
+                { label: 'Vencimiento',  align: 'text-center' },
+                { label: 'Estado',       align: 'text-center' },
+                { label: 'Total',        align: 'text-right'  },
+              ].map(({ label, align }) => (
+                <span key={label} className={`text-[0.6875rem] font-bold text-on-surface-variant uppercase tracking-wider ${align}`}>
+                  {label}
                 </span>
               ))}
             </div>
@@ -296,13 +334,14 @@ export default function QuoteListPage() {
                   animate={{ opacity: 1 }}
                   transition={{ delay: i * 0.025 }}
                   onClick={() => navigate(`/quotes/${q.id}`)}
-                  className={`grid grid-cols-[auto_auto_2fr_1fr_1fr_1fr_auto_auto] gap-4 items-center px-6 py-3.5 cursor-pointer transition-colors border-b border-outline-variant/5 last:border-0 ${
+                  className={`grid grid-cols-[2.5rem_2.5rem_1fr_9rem_9rem_9rem_9rem_9rem] items-center px-4 py-3.5 cursor-pointer transition-colors border-b border-outline-variant/5 last:border-0 ${
                     selected
-                      ? 'bg-secondary-fixed/30 hover:bg-secondary-fixed/40'
+                      ? 'bg-primary-fixed/30 hover:bg-primary-fixed/40'
                       : 'hover:bg-surface-container-low'
                   }`}
                 >
-                  <div className="flex items-center" onClick={(e) => toggleSelect(q.id, e)}>
+                  {/* Checkbox */}
+                  <div className="flex items-center justify-center" onClick={(e) => toggleSelect(q.id, e)}>
                     <input
                       type="checkbox"
                       checked={selected}
@@ -310,22 +349,41 @@ export default function QuoteListPage() {
                       className="h-4 w-4 rounded border-outline-variant/40 text-primary accent-primary cursor-pointer"
                     />
                   </div>
-                  <div className="h-8 w-8 rounded-full bg-secondary-fixed flex items-center justify-center text-on-secondary-fixed-variant text-xs font-bold flex-shrink-0">
-                    {initials}
+
+                  {/* Avatar */}
+                  <div className="flex items-center justify-center">
+                    <div className="h-8 w-8 rounded-full bg-secondary-fixed flex items-center justify-center text-on-secondary-fixed-variant text-xs font-bold flex-shrink-0">
+                      {initials}
+                    </div>
                   </div>
-                  <div className="min-w-0">
+
+                  {/* Cliente */}
+                  <div className="min-w-0 pr-4">
                     <p className="text-[13.5px] font-medium text-on-surface truncate">{q.customerName}</p>
-                    <p className="text-[12px] text-on-surface-variant mt-0.5 truncate font-mono">{q.customerTaxId}</p>
+                    <p className="text-[11.5px] text-on-surface-variant mt-0.5 truncate font-mono">{q.customerTaxId}</p>
                   </div>
-                  <span className="text-[13px] font-mono text-on-surface-variant">{fullNum}</span>
-                  <span className="text-[13px] text-on-surface-variant">{formatDate(q.issueDate)}</span>
-                  <span className="text-[13px] text-on-surface-variant">
+
+                  {/* Número */}
+                  <span className="text-[12.5px] font-mono text-on-surface-variant text-center">{fullNum}</span>
+
+                  {/* Emisión */}
+                  <span className="text-[13px] text-on-surface-variant text-center">{formatDate(q.issueDate)}</span>
+
+                  {/* Vencimiento */}
+                  <span className="text-[13px] text-on-surface-variant text-center">
                     {q.expiryDate ? formatDate(q.expiryDate) : '—'}
                   </span>
-                  <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold ${cfg.bg} ${cfg.text}`}>
-                    {cfg.label}
-                  </span>
-                  <span className="text-[14px] font-semibold text-on-surface tabular-nums text-right">
+
+                  {/* Estado */}
+                  <div className="flex items-center justify-center">
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-semibold ${cfg.bg} ${cfg.text}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full flex-shrink-0 ${cfg.dot}`} />
+                      {cfg.label}
+                    </span>
+                  </div>
+
+                  {/* Total */}
+                  <span className="text-[13.5px] font-semibold text-on-surface tabular-nums text-right pr-1">
                     {formatEuro(q.totalAmount)}
                   </span>
                 </motion.div>
@@ -362,7 +420,7 @@ export default function QuoteListPage() {
 
             <button
               onClick={handleBulkPdf}
-              disabled={downloading}
+              disabled={downloading || deleting}
               className="flex items-center gap-1.5 h-8 px-3 rounded-xl bg-surface/10 hover:bg-surface/20 text-surface text-[13px] font-medium transition-colors disabled:opacity-50"
             >
               {downloading
@@ -370,6 +428,19 @@ export default function QuoteListPage() {
                 : <FileDown className="h-3.5 w-3.5" />
               }
               PDF
+            </button>
+
+            <div className="w-px h-5 bg-surface/20" />
+            <button
+              onClick={handleBulkDelete}
+              disabled={downloading || deleting}
+              className="flex items-center gap-1.5 h-8 px-3 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 text-[13px] font-medium transition-colors disabled:opacity-50"
+            >
+              {deleting
+                ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                : <Trash2 className="h-3.5 w-3.5" />
+              }
+              Eliminar{deletableIds.length > 0 && deletableIds.length < selectedIds.size ? ` (${deletableIds.length})` : ''}
             </button>
 
             <div className="w-px h-5 bg-surface/20" />
@@ -438,12 +509,15 @@ function Skeleton() {
   return (
     <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5">
       {[...Array(5)].map((_, i) => (
-        <div key={i} className="flex items-center gap-4 px-6 py-4 border-b border-outline-variant/5 last:border-0 animate-pulse">
-          <div className="h-4 w-4 bg-surface-container rounded flex-shrink-0" />
-          <div className="h-8 w-8 bg-surface-container rounded-full flex-shrink-0" />
-          <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[160px]" />
-          <div className="h-3 bg-surface-container rounded-full flex-1 max-w-[120px]" />
-          <div className="h-3 bg-surface-container rounded-full w-20 ml-auto" />
+        <div key={i} className="grid grid-cols-[2.5rem_2.5rem_1fr_9rem_9rem_9rem_9rem_9rem] items-center px-4 py-4 border-b border-outline-variant/5 last:border-0 animate-pulse gap-2">
+          <div className="h-4 w-4 bg-surface-container rounded mx-auto" />
+          <div className="h-8 w-8 bg-surface-container rounded-full mx-auto" />
+          <div className="h-3 bg-surface-container rounded-full w-36" />
+          <div className="h-3 bg-surface-container rounded-full w-16 mx-auto" />
+          <div className="h-3 bg-surface-container rounded-full w-20 mx-auto" />
+          <div className="h-3 bg-surface-container rounded-full w-20 mx-auto" />
+          <div className="h-6 bg-surface-container rounded-full w-20 mx-auto" />
+          <div className="h-3 bg-surface-container rounded-full w-16 ml-auto" />
         </div>
       ))}
     </div>

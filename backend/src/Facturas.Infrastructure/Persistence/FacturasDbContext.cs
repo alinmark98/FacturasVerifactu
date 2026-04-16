@@ -17,25 +17,23 @@ public sealed class FacturasDbContext : DbContext
 {
     public FacturasDbContext(DbContextOptions<FacturasDbContext> options) : base(options) { }
 
-    public DbSet<Issuer> Issuers => Set<Issuer>();
-    public DbSet<Customer> Customers => Set<Customer>();
-    public DbSet<Invoice> Invoices => Set<Invoice>();
-    public DbSet<InvoiceLine> InvoiceLines => Set<InvoiceLine>();
-    public DbSet<InvoiceRecord> InvoiceRecords => Set<InvoiceRecord>();
-    public DbSet<InvoiceSeries> InvoiceSeries => Set<InvoiceSeries>();
-    public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
-    public DbSet<Quote> Quotes => Set<Quote>();
-    public DbSet<QuoteLine> QuoteLines => Set<QuoteLine>();
-    public DbSet<Product> Products => Set<Product>();
+    public DbSet<Issuer>                Issuers               => Set<Issuer>();
+    public DbSet<TenantUser>            TenantUsers           => Set<TenantUser>();
+    public DbSet<Customer>              Customers             => Set<Customer>();
+    public DbSet<Invoice>               Invoices              => Set<Invoice>();
+    public DbSet<InvoiceLine>           InvoiceLines          => Set<InvoiceLine>();
+    public DbSet<InvoiceRecord>         InvoiceRecords        => Set<InvoiceRecord>();
+    public DbSet<InvoiceSeries>         InvoiceSeries         => Set<InvoiceSeries>();
+    public DbSet<AuditLog>              AuditLogs             => Set<AuditLog>();
+    public DbSet<Quote>                 Quotes                => Set<Quote>();
+    public DbSet<QuoteLine>             QuoteLines            => Set<QuoteLine>();
+    public DbSet<Product>               Products              => Set<Product>();
+    public DbSet<IssuerOAuthProvider>   IssuerOAuthProviders  => Set<IssuerOAuthProvider>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
-
-        // Apply all IEntityTypeConfiguration<T> implementations from this assembly
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(FacturasDbContext).Assembly);
-
-        // Default schema
         modelBuilder.HasDefaultSchema("public");
     }
 
@@ -53,8 +51,7 @@ public sealed class FacturasDbContext : DbContext
     }
 
     // Fiscal columns that are permanently immutable per RD 1007/2023.
-    // AEAT tracking columns (SubmissionState, SubmittedAt, etc.) are operational
-    // metadata and ARE allowed to be updated by the submission state machine.
+    // AEAT tracking columns (SubmissionState, SubmittedAt, etc.) ARE allowed to be updated.
     private static readonly HashSet<string> ImmutableFiscalColumns = new(StringComparer.OrdinalIgnoreCase)
     {
         nameof(InvoiceRecord.IssuerId),
@@ -70,7 +67,6 @@ public sealed class FacturasDbContext : DbContext
 
     private void EnforceInvoiceRecordImmutability()
     {
-        // Deletions are never allowed
         var deleted = ChangeTracker.Entries<InvoiceRecord>()
             .Where(e => e.State == EntityState.Deleted)
             .FirstOrDefault();
@@ -78,7 +74,6 @@ public sealed class FacturasDbContext : DbContext
         if (deleted is not null)
             throw new InvoiceImmutabilityException(deleted.Entity.Id);
 
-        // Modifications to fiscal columns are never allowed
         var fiscalViolation = ChangeTracker.Entries<InvoiceRecord>()
             .Where(e => e.State == EntityState.Modified)
             .FirstOrDefault(e =>

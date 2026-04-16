@@ -14,27 +14,19 @@ public sealed class IssuerRepository : IIssuerRepository
         => _db.Issuers.FirstOrDefaultAsync(i => i.Id == id, ct);
 
     public Task<Issuer?> GetByTaxIdAsync(string taxId, CancellationToken ct = default)
-        => _db.Issuers.FirstOrDefaultAsync(i => i.TaxId == taxId.ToUpperInvariant(), ct);
+        => _db.Issuers.FirstOrDefaultAsync(
+            i => i.TaxId == taxId.ToUpperInvariant(), ct);
 
     public Task<Issuer?> GetByEmailAsync(string email, CancellationToken ct = default)
-        => _db.Issuers.FirstOrDefaultAsync(i => i.Email == email.ToLowerInvariant().Trim(), ct);
+        => _db.Issuers.FirstOrDefaultAsync(
+            i => i.Email == email.ToLowerInvariant().Trim(), ct);
 
     public Task<bool> ExistsByTaxIdAsync(string taxId, CancellationToken ct = default)
         => _db.Issuers.AnyAsync(i => i.TaxId == taxId.ToUpperInvariant(), ct);
 
     public Task<bool> ExistsByEmailAsync(string email, CancellationToken ct = default)
-        => _db.Issuers.AnyAsync(i => i.Email == email.ToLowerInvariant().Trim(), ct);
-
-    public Task<Issuer?> GetByRefreshTokenHashAsync(string tokenHash, CancellationToken ct = default)
-        => _db.Issuers.FirstOrDefaultAsync(
-            i => i.RefreshTokenHash == tokenHash && i.RefreshTokenExpiresAt > DateTimeOffset.UtcNow,
-            ct);
-
-    public Task<Issuer?> GetByPasswordResetTokenHashAsync(string tokenHash, CancellationToken ct = default)
-        => _db.Issuers.FirstOrDefaultAsync(
-            i => i.PasswordResetTokenHash == tokenHash
-              && i.PasswordResetTokenExpiresAt > DateTimeOffset.UtcNow,
-            ct);
+        => _db.Issuers.AnyAsync(
+            i => i.Email == email.ToLowerInvariant().Trim(), ct);
 
     public Task AddAsync(Issuer issuer, CancellationToken ct = default)
     {
@@ -44,11 +36,13 @@ public sealed class IssuerRepository : IIssuerRepository
 
     // ── Admin-only ────────────────────────────────────────────────────────────
 
-    public async Task<(IReadOnlyList<Issuer> Items, int Total)> GetAllPagedAsync(
+    // PERF: Projects to IssuerSummary (excludes logo_base64) so list queries
+    // don't load potentially hundreds of KB per row.
+    public async Task<(IReadOnlyList<IssuerSummary> Items, int Total)> GetAllPagedAsync(
         int page, int pageSize, string? search, CancellationToken ct = default)
     {
         var query = _db.Issuers
-            .Where(i => !i.IsSuperAdmin)   // never expose the SuperAdmin account itself
+            .Where(i => !i.IsSuperAdmin)
             .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(search))
@@ -65,31 +59,11 @@ public sealed class IssuerRepository : IIssuerRepository
             .OrderByDescending(i => i.CreatedAt)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
+            .Select(i => new IssuerSummary(
+                i.Id, i.TaxId, i.Name, i.TradeName, i.Email, i.Phone,
+                i.City, i.CertificateThumbprint, i.IsActive, i.IsSuperAdmin, i.CreatedAt))
             .ToListAsync(ct);
 
         return (items, total);
-    }
-
-    public Task<int> CountActiveSessionsAsync(CancellationToken ct = default)
-        => _db.Issuers.CountAsync(
-            i => !i.IsSuperAdmin && i.RefreshTokenHash != null && i.RefreshTokenExpiresAt > DateTimeOffset.UtcNow,
-            ct);
-
-    public async Task RevokeSessionAsync(Guid issuerId, CancellationToken ct = default)
-    {
-        var issuer = await _db.Issuers.FirstOrDefaultAsync(
-            i => i.Id == issuerId && !i.IsSuperAdmin, ct);
-        issuer?.ClearRefreshToken();
-    }
-
-    public async Task RevokeAllSessionsAsync(CancellationToken ct = default)
-    {
-        // Bulk update via EF Core ExecuteUpdateAsync — skips change tracker for performance.
-        await _db.Issuers
-            .Where(i => !i.IsSuperAdmin && i.RefreshTokenHash != null)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(i => i.RefreshTokenHash,      (string?)null)
-                .SetProperty(i => i.RefreshTokenExpiresAt, (DateTimeOffset?)null),
-            ct);
     }
 }

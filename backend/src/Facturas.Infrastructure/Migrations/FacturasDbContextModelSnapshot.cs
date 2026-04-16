@@ -84,6 +84,121 @@ namespace Facturas.Infrastructure.Migrations
                     .HasMaxLength(34)
                     .HasColumnName("iban");
 
+                b.Property<string>("CertificateThumbprint")
+                    .HasMaxLength(200)
+                    .HasColumnName("certificate_thumbprint");
+
+                b.Property<byte[]>("EncryptedCertBlob")
+                    .HasColumnType("bytea")
+                    .HasColumnName("encrypted_cert_blob");
+
+                b.Property<byte[]>("CertIv")
+                    .HasColumnType("bytea")
+                    .HasColumnName("cert_iv");
+
+                b.Property<string>("LogoBase64")
+                    .HasColumnType("text")
+                    .HasColumnName("logo_base64");
+
+                b.Property<bool>("VeriFactuMandatory")
+                    .IsRequired()
+                    .HasDefaultValue(true)
+                    .HasColumnName("verifactu_mandatory");
+
+                b.Property<bool>("IsActive")
+                    .IsRequired()
+                    .HasDefaultValue(true)
+                    .HasColumnName("is_active");
+
+                b.Property<bool>("IsSuperAdmin")
+                    .IsRequired()
+                    .HasDefaultValue(false)
+                    .HasColumnName("is_super_admin");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .IsRequired()
+                    .HasColumnType("timestamptz")
+                    .HasColumnName("created_at");
+
+                b.HasKey("Id").HasName("pk_issuers");
+
+                b.HasIndex("TaxId")
+                    .IsUnique()
+                    .HasDatabaseName("ix_issuers_tax_id");
+
+                b.HasIndex("IsActive")
+                    .HasDatabaseName("ix_issuers_is_active");
+
+                b.HasIndex("Email")
+                    .HasDatabaseName("ix_issuers_email");
+
+                b.ToTable("issuers", "public");
+            });
+
+            // ── IssuerOAuthProvider ───────────────────────────────────────────────
+            modelBuilder.Entity("Facturas.Domain.Entities.IssuerOAuthProvider", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id")
+                    .ValueGeneratedNever();
+
+                b.Property<Guid>("TenantUserId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("tenant_user_id");
+
+                b.Property<string>("Provider")
+                    .IsRequired()
+                    .HasMaxLength(50)
+                    .HasColumnName("provider");
+
+                b.Property<string>("ProviderUserId")
+                    .IsRequired()
+                    .HasMaxLength(255)
+                    .HasColumnName("provider_user_id");
+
+                b.Property<string>("ProviderEmail")
+                    .IsRequired()
+                    .HasMaxLength(320)
+                    .HasColumnName("provider_email");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .IsRequired()
+                    .HasColumnType("timestamptz")
+                    .HasColumnName("created_at");
+
+                b.HasKey("Id").HasName("pk_issuer_oauth_providers");
+
+                b.HasIndex(new[] { "Provider", "ProviderUserId" })
+                    .IsUnique()
+                    .HasDatabaseName("ix_oauth_providers_provider_user_id");
+
+                b.ToTable("issuer_oauth_providers", "public");
+
+                b.HasOne("Facturas.Domain.Entities.TenantUser", "TenantUser")
+                    .WithMany()
+                    .HasForeignKey("TenantUserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+            // ── TenantUser ────────────────────────────────────────────────────────
+            modelBuilder.Entity("Facturas.Domain.Entities.TenantUser", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id")
+                    .ValueGeneratedNever();
+
+                b.Property<Guid>("IssuerId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("issuer_id");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(320)
+                    .HasColumnName("email");
+
                 b.Property<string>("PasswordHash")
                     .HasMaxLength(200)
                     .HasColumnName("password_hash");
@@ -104,21 +219,36 @@ namespace Facturas.Infrastructure.Migrations
                     .HasColumnType("timestamptz")
                     .HasColumnName("password_reset_token_expires_at");
 
-                b.Property<string>("CertificateThumbprint")
-                    .HasMaxLength(200)
-                    .HasColumnName("certificate_thumbprint");
+                b.Property<bool>("EmailConfirmed")
+                    .IsRequired()
+                    .HasDefaultValue(false)
+                    .HasColumnName("email_confirmed");
 
-                b.Property<byte[]>("EncryptedCertBlob")
-                    .HasColumnType("bytea")
-                    .HasColumnName("encrypted_cert_blob");
+                b.Property<string>("EmailVerificationTokenHash")
+                    .HasMaxLength(64)
+                    .HasColumnName("email_verification_token_hash");
 
-                b.Property<byte[]>("CertIv")
-                    .HasColumnType("bytea")
-                    .HasColumnName("cert_iv");
+                b.Property<DateTimeOffset?>("EmailVerificationTokenExpiresAt")
+                    .HasColumnType("timestamptz")
+                    .HasColumnName("email_verification_token_expires_at");
 
-                b.Property<string>("LogoBase64")
-                    .HasColumnType("text")
-                    .HasColumnName("logo_base64");
+                b.Property<string>("InviteTokenHash")
+                    .HasMaxLength(64)
+                    .HasColumnName("invite_token_hash");
+
+                b.Property<DateTimeOffset?>("InviteTokenExpiresAt")
+                    .HasColumnType("timestamptz")
+                    .HasColumnName("invite_token_expires_at");
+
+                b.Property<int>("Role")
+                    .IsRequired()
+                    .HasDefaultValue(0)
+                    .HasColumnName("role");
+
+                b.Property<bool>("IsPlatformAdmin")
+                    .IsRequired()
+                    .HasDefaultValue(false)
+                    .HasColumnName("is_platform_admin");
 
                 b.Property<bool>("IsActive")
                     .IsRequired()
@@ -130,16 +260,34 @@ namespace Facturas.Infrastructure.Migrations
                     .HasColumnType("timestamptz")
                     .HasColumnName("created_at");
 
-                b.HasKey("Id").HasName("pk_issuers");
+                b.HasKey("Id").HasName("pk_tenant_users");
 
-                b.HasIndex("TaxId")
+                b.HasIndex("Email")
                     .IsUnique()
-                    .HasDatabaseName("ix_issuers_tax_id");
+                    .HasDatabaseName("ix_tenant_users_email");
 
-                b.HasIndex("IsActive")
-                    .HasDatabaseName("ix_issuers_is_active");
+                b.HasIndex("IssuerId")
+                    .HasDatabaseName("ix_tenant_users_issuer_id");
 
-                b.ToTable("issuers", "public");
+                b.HasIndex("RefreshTokenHash")
+                    .HasDatabaseName("ix_tenant_users_refresh_token_hash");
+
+                b.HasIndex("PasswordResetTokenHash")
+                    .HasDatabaseName("ix_tenant_users_password_reset_token_hash");
+
+                b.HasIndex("EmailVerificationTokenHash")
+                    .HasDatabaseName("ix_tenant_users_email_verification_token_hash");
+
+                b.HasIndex("InviteTokenHash")
+                    .HasDatabaseName("ix_tenant_users_invite_token_hash");
+
+                b.ToTable("tenant_users", "public");
+
+                b.HasOne("Facturas.Domain.Entities.Issuer", "Issuer")
+                    .WithMany("TenantUsers")
+                    .HasForeignKey("IssuerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
             // ── Product ───────────────────────────────────────────────────────────
@@ -320,7 +468,6 @@ namespace Facturas.Infrastructure.Migrations
                     .HasColumnName("series_code");
 
                 b.Property<string>("InvoiceNumber")
-                    .IsRequired()
                     .HasMaxLength(60)
                     .HasColumnName("invoice_number");
 
@@ -365,6 +512,12 @@ namespace Facturas.Infrastructure.Migrations
                     .HasColumnType("numeric(18,2)")
                     .HasColumnName("total_tax_amount");
 
+                b.Property<decimal>("TotalWithholdingAmount")
+                    .IsRequired()
+                    .HasColumnType("numeric(18,2)")
+                    .HasDefaultValue(0m)
+                    .HasColumnName("total_withholding_amount");
+
                 b.Property<decimal>("TotalAmount")
                     .IsRequired()
                     .HasColumnType("numeric(18,2)")
@@ -400,6 +553,7 @@ namespace Facturas.Infrastructure.Migrations
 
                 b.HasIndex(new[] { "IssuerId", "SeriesCode", "InvoiceNumber" })
                     .IsUnique()
+                    .HasFilter("invoice_number IS NOT NULL")
                     .HasDatabaseName("ix_invoices_issuer_series_number");
 
                 b.HasIndex("IssuerId")
@@ -489,6 +643,18 @@ namespace Facturas.Infrastructure.Migrations
                     .IsRequired()
                     .HasColumnType("numeric(18,2)")
                     .HasColumnName("tax_amount");
+
+                b.Property<decimal>("WithholdingRate")
+                    .IsRequired()
+                    .HasColumnType("numeric(7,4)")
+                    .HasDefaultValue(0m)
+                    .HasColumnName("withholding_rate");
+
+                b.Property<decimal>("WithholdingAmount")
+                    .IsRequired()
+                    .HasColumnType("numeric(18,2)")
+                    .HasDefaultValue(0m)
+                    .HasColumnName("withholding_amount");
 
                 b.Property<decimal>("TotalAmount")
                     .IsRequired()

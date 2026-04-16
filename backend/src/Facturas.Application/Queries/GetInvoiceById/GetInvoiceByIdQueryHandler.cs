@@ -23,7 +23,9 @@ public sealed class GetInvoiceByIdQueryHandler : IRequestHandler<GetInvoiceByIdQ
                 l.Quantity, l.UnitPriceWithoutTax,
                 l.DiscountRate, l.DiscountAmount,
                 l.GrossAmount, l.TaxableBase,
-                l.TaxType, l.TaxRate, l.TaxAmount, l.TotalAmount))
+                l.TaxType, l.TaxRate, l.TaxAmount,
+                l.WithholdingRate, l.WithholdingAmount,
+                l.TotalAmount))
             .ToList();
 
         return new InvoiceDto(
@@ -32,7 +34,8 @@ public sealed class GetInvoiceByIdQueryHandler : IRequestHandler<GetInvoiceByIdQ
             invoice.InvoiceType, invoice.Status,
             invoice.IssueDate, invoice.OperationDate,
             invoice.CurrencyCode, invoice.ExchangeRate,
-            invoice.TotalTaxableBase, invoice.TotalTaxAmount, invoice.TotalAmount,
+            invoice.TotalTaxableBase, invoice.TotalTaxAmount, invoice.TotalWithholdingAmount,
+            invoice.TotalAmount,
             invoice.Notes, invoice.RectifiedInvoiceId, invoice.RectificationReason,
             invoice.CreatedAt, lineDtos,
             invoice.Customer?.Name        ?? "",

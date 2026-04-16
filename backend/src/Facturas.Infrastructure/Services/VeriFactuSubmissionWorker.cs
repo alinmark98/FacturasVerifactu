@@ -88,13 +88,19 @@ public sealed class VeriFactuSubmissionWorker : BackgroundService
 
     // ── Core logic ────────────────────────────────────────────────────────────
 
+    // PERF: Max degree of parallelism for AEAT submissions within one polling cycle.
+    // Higher values reduce latency but risk overloading AEAT SOAP endpoint.
+    private const int MaxParallelSubmissions = 4;
+
     private async Task ProcessPendingRecordsAsync(CancellationToken ct)
     {
         await using var scope   = _scopeFactory.CreateAsyncScope();
         var records = scope.ServiceProvider.GetRequiredService<IInvoiceRecordRepository>();
         var issuers = scope.ServiceProvider.GetRequiredService<IIssuerRepository>();
-        var uow     = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
+        // MULTI-001 FIX: GetPendingSubmissionsAsync now uses SELECT FOR UPDATE SKIP LOCKED
+        // at the DB level, so multiple worker instances (Kubernetes replicas) each claim
+        // a disjoint set of records and cannot process the same record simultaneously.
         var pending = await records.GetPendingSubmissionsAsync(ct);
 
         if (pending.Count == 0)
@@ -106,11 +112,24 @@ public sealed class VeriFactuSubmissionWorker : BackgroundService
         _logger.LogInformation(
             "VeriFactu worker: procesando {Count} registros en estado Pending.", pending.Count);
 
-        foreach (var record in pending)
-        {
-            if (ct.IsCancellationRequested) break;
-            await SubmitRecordAsync(record, issuers, uow, ct);
-        }
+        // PERF FIX: process in parallel (bounded) instead of sequentially.
+        await Parallel.ForEachAsync(
+            pending,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = MaxParallelSubmissions,
+                CancellationToken      = ct
+            },
+            async (record, innerCt) =>
+            {
+                // Each parallel task needs its own DI scope (scoped services like DbContext
+                // are NOT thread-safe and cannot be shared across parallel tasks).
+                await using var taskScope = _scopeFactory.CreateAsyncScope();
+                var taskIssuers = taskScope.ServiceProvider.GetRequiredService<IIssuerRepository>();
+                var taskUow     = taskScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+                await SubmitRecordAsync(record, taskIssuers, taskUow, innerCt);
+            });
     }
 
     private async Task SubmitRecordAsync(
@@ -178,12 +197,17 @@ public sealed class VeriFactuSubmissionWorker : BackgroundService
             }
         }
 
-        // Actualizar estado y persistir con reintentos
+        // AEAT-002 FIX: MarkSubmitted is now called ONLY when we have a definitive response
+        // from AEAT (success OR logical rejection). Transient network failures that exhaust
+        // all retries go directly to Error state without transitioning through Submitted.
+        // This prevents the previous bug where a crash between MarkSubmitted and SaveChanges
+        // would leave the record as Pending and cause a duplicate AEAT submission.
         var now = DateTimeOffset.UtcNow;
-        record.MarkSubmitted(now);
 
         if (lastException is not null)
         {
+            // All retries exhausted with only transient errors — no AEAT response received.
+            // Mark as Error directly from Pending (no MarkSubmitted needed).
             _logger.LogError(lastException,
                 "VeriFactu worker: registro {Id} falló en {Max} intentos. Marcando como Error.",
                 record.Id, MaxRetries);
@@ -196,7 +220,9 @@ public sealed class VeriFactuSubmissionWorker : BackgroundService
         }
         else if (result!.Success)
         {
-            // AEAT-002 FIX: distinguish Correcto vs AceptadoConErrores.
+            // We have a definitive AEAT response — transition through Submitted then to final state.
+            record.MarkSubmitted(now);
+
             if (result.Estado == "AceptadoConErrores")
             {
                 record.MarkAcceptedWithWarnings(result.Csv!, result.ResponseJson, now);
@@ -215,6 +241,8 @@ public sealed class VeriFactuSubmissionWorker : BackgroundService
         }
         else
         {
+            // Logical rejection by AEAT (well-formed response with rejection codes).
+            record.MarkSubmitted(now);
             record.MarkRejected(result.ResponseJson, now);
             _logger.LogWarning(
                 "VeriFactu worker: registro {Id} rechazado por AEAT. Errores: {Errors}",

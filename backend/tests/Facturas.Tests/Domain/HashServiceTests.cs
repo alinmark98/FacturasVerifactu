@@ -2,6 +2,7 @@ using Facturas.Domain.Entities;
 using Facturas.Domain.Enums;
 using Facturas.Infrastructure.Services;
 using FluentAssertions;
+using Xunit;
 
 namespace Facturas.Tests.Domain;
 

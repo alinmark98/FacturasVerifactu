@@ -37,6 +37,7 @@ export interface CreateInvoicePayload {
   currencyCode?: string
   rectifiedInvoiceId?: string
   rectificationReason?: string
+  rectificationMethod?: string  // 'Substitution' | 'Differences'
 }
 
 export const invoicesApi = {

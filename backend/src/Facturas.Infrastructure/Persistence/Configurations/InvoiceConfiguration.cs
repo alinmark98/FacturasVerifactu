@@ -35,7 +35,7 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
         builder.Property(x => x.InvoiceNumber)
             .HasColumnName("invoice_number")
             .HasMaxLength(60)
-            .IsRequired();
+            .IsRequired(false); // Null while Draft; assigned atomically at emission.
 
         builder.Property(x => x.InvoiceType)
             .HasColumnName("invoice_type")
@@ -79,6 +79,12 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .HasColumnName("total_tax_amount")
             .HasColumnType("numeric(18,2)")
             .IsRequired();
+
+        builder.Property(x => x.TotalWithholdingAmount)
+            .HasColumnName("total_withholding_amount")
+            .HasColumnType("numeric(18,2)")
+            .IsRequired()
+            .HasDefaultValue(0m);
 
         builder.Property(x => x.TotalAmount)
             .HasColumnName("total_amount")
@@ -142,9 +148,12 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .OnDelete(DeleteBehavior.Restrict);
 
         // ── Indexes ───────────────────────────────────────────────────────────
-        // Unique invoice number per issuer+series (RD 1007/2023: el número es único dentro de la serie)
+        // Unique invoice number per issuer+series (RD 1007/2023: el número es único dentro de la serie).
+        // Partial index (WHERE invoice_number IS NOT NULL) so multiple Draft rows (all with NULL number)
+        // do not violate the unique constraint — only issued invoices consume a unique slot.
         builder.HasIndex(x => new { x.IssuerId, x.SeriesCode, x.InvoiceNumber })
             .IsUnique()
+            .HasFilter("invoice_number IS NOT NULL")
             .HasDatabaseName("ix_invoices_issuer_series_number");
 
         builder.HasIndex(x => x.IssuerId)

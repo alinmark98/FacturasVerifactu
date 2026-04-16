@@ -6,10 +6,11 @@ import { z } from 'zod'
 import { Icon } from '../../components/ui/Icon'
 import { useAuthStore } from '../../store/authStore'
 import { authApi } from '../../api/auth'
+import GoogleSignInButton from '../../components/auth/GoogleSignInButton'
 
 const schema = z.object({
   email:        z.string().email('Email no válido'),
-  password:     z.string().min(8, 'Mínimo 8 caracteres'),
+  password:     z.string().min(12, 'Mínimo 12 caracteres'),
   confirmPassword: z.string(),
   taxId:        z.string().length(9, 'El NIF/CIF debe tener 9 caracteres'),
   name:         z.string().min(1, 'Obligatorio'),
@@ -121,6 +122,25 @@ export default function RegisterPage() {
             {/* ── Step 1: Credentials ────────────────────────────────────── */}
             {step === 1 && (
               <div className="space-y-5">
+                {/* Google register — skip the credentials step entirely */}
+                <div className="space-y-3">
+                  <div className="flex justify-center">
+                    <GoogleSignInButton
+                      onError={(msg) => setApiError(msg)}
+                    />
+                  </div>
+                  <div className="relative text-center">
+                    <div className="absolute inset-0 flex items-center">
+                      <div className="w-full border-t border-outline-variant/20" />
+                    </div>
+                    <span className="relative bg-surface-container-lowest px-4 text-xs font-medium text-on-surface-variant">o regístrate con email</span>
+                  </div>
+                </div>
+
+                {apiError && (
+                  <p className="text-[13px] text-error bg-error-container rounded-xl px-3.5 py-2.5">{apiError}</p>
+                )}
+
                 <div className="space-y-2">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant px-1">Email</label>
                   <input
@@ -139,7 +159,7 @@ export default function RegisterPage() {
                     <input
                       type={showPassword ? 'text' : 'password'}
                       autoComplete="new-password"
-                      placeholder="Mínimo 8 caracteres"
+                      placeholder="Mínimo 12 caracteres"
                       className="w-full px-4 py-3 pr-11 bg-surface-container-lowest border border-outline-variant/30 rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-all placeholder:text-outline/50 text-on-surface text-sm"
                       {...register('password')}
                     />

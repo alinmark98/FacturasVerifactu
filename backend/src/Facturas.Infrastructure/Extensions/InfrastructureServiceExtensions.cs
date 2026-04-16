@@ -38,10 +38,12 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IInvoiceRecordRepository, InvoiceRecordRepository>();
         services.AddScoped<IInvoiceSeriesRepository, InvoiceSeriesRepository>();
         services.AddScoped<IIssuerRepository, IssuerRepository>();
+        services.AddScoped<ITenantUserRepository, TenantUserRepository>();
         services.AddScoped<ICustomerRepository, CustomerRepository>();
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<IQuoteRepository, QuoteRepository>();
         services.AddScoped<IProductRepository, ProductRepository>();
+        services.AddScoped<IOAuthProviderRepository, OAuthProviderRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
         // ── Domain services ───────────────────────────────────────────────────

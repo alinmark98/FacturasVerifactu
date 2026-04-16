@@ -4,7 +4,15 @@
   },
 
   "Jwt": {
+    // Development: use HS256 symmetric key (fast, no key files needed)
     "Key": "GENERA_CON__openssl_rand_-base64_32__minimo_32_caracteres",
+    // Production (RS256): generate with:
+    //   openssl genrsa -out jwt_private.pem 2048
+    //   openssl rsa -in jwt_private.pem -pubout -out jwt_public.pem
+    // Then set PrivateKeyPem and PublicKeyPem as environment variables or secrets.
+    // If PrivateKeyPem is set, HS256 Key is ignored and RS256 is used automatically.
+    "PrivateKeyPem": "",
+    "PublicKeyPem": "",
     "Issuer": "https://localhost:49266",
     "Audience": "https://localhost:5173",
     "ExpiryMinutes": 480
@@ -18,12 +26,6 @@
     "SoftwareNif":     "PENDIENTE-NIF-FABRICANTE",
     "SoftwareName":    "FacturasApp-Dev",
     "SoftwareVersion": "1.0.0-dev"
-  },
-
-  "Features": {
-    "DemoAccount":  true,
-    "DemoEmail":    "demo@empresa.es",
-    "DemoPassword": "ELIGE_UNA_PASSWORD_DEMO_LOCAL"
   },
 
   // SMTP local para desarrollo — usar Mailhog (docker run -p 1025:1025 -p 8025:8025 mailhog/mailhog)

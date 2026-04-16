@@ -20,21 +20,27 @@ namespace Facturas.API.Controllers;
 [Produces("application/json")]
 public sealed class InvoicesController : ControllerBase
 {
-    private readonly IMediator               _mediator;
-    private readonly IInvoiceRepository      _invoiceRepo;
-    private readonly IInvoiceRecordRepository _recordRepo;
-    private readonly IFacturaeXmlService     _xmlService;
+    private readonly IMediator                _mediator;
+    private readonly IInvoiceRepository       _invoiceRepo;
+    private readonly IInvoiceRecordRepository  _recordRepo;
+    private readonly IFacturaeXmlService      _xmlService;
+    private readonly IAuditLogRepository      _auditLogs;
+    private readonly IUnitOfWork              _uow;
 
     public InvoicesController(
-        IMediator mediator,
-        IInvoiceRepository invoiceRepo,
-        IInvoiceRecordRepository recordRepo,
-        IFacturaeXmlService xmlService)
+        IMediator                mediator,
+        IInvoiceRepository       invoiceRepo,
+        IInvoiceRecordRepository  recordRepo,
+        IFacturaeXmlService      xmlService,
+        IAuditLogRepository      auditLogs,
+        IUnitOfWork              uow)
     {
         _mediator    = mediator;
         _invoiceRepo = invoiceRepo;
         _recordRepo  = recordRepo;
         _xmlService  = xmlService;
+        _auditLogs   = auditLogs;
+        _uow         = uow;
     }
 
     /// <summary>Creates a new invoice in Draft status.</summary>
@@ -60,7 +66,31 @@ public sealed class InvoicesController : ControllerBase
     public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
     {
         var result = await _mediator.Send(new GetInvoiceByIdQuery(id), ct);
-        return result is null ? NotFound() : Ok(result);
+        if (result is null) return NotFound();
+
+        // IDOR guard: verify the caller owns this invoice (SuperAdmin bypasses)
+        if (!IsSuperAdmin() && result.IssuerId != GetTenantId())
+            return NotFound(); // do not reveal existence
+
+        // RGPD Art. 30: log reads of personal data (invoice contains customer PII).
+        // Audit failure must never block nor fail the read response.
+        try
+        {
+            var log = Facturas.Domain.Entities.AuditLog.Create(
+                entityType:  "Invoice",
+                entityId:    id,
+                action:      "INVOICE_READ",
+                userId:      GetUserId(),
+                userEmail:   GetUserEmail(),
+                changesJson: $"{{\"invoiceNumber\":\"{result.InvoiceNumber}\"}}",
+                ipAddress:   GetIpAddress(),
+                userAgent:   Request.Headers.UserAgent.ToString());
+            await _auditLogs.AddAsync(log, ct);
+            await _uow.SaveChangesAsync(ct);
+        }
+        catch { /* audit failure must not surface to caller */ }
+
+        return Ok(result);
     }
 
     /// <summary>Lists invoices with filters and pagination. Returns stats for the dashboard.</summary>
@@ -68,7 +98,7 @@ public sealed class InvoicesController : ControllerBase
     [SwaggerOperation(Summary = "List invoices for an issuer (with filters and stats)")]
     [ProducesResponseType(typeof(PaginatedInvoicesDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> List(
-        [FromQuery] Guid    issuerId,
+        [FromQuery] Guid    issuerId,    // kept for API compatibility — value is ignored
         [FromQuery] int     page     = 1,
         [FromQuery] int     pageSize = 50,
         [FromQuery] string? search   = null,
@@ -77,6 +107,9 @@ public sealed class InvoicesController : ControllerBase
         [FromQuery] DateTimeOffset? dateTo   = null,
         CancellationToken ct = default)
     {
+        // IDOR fix: always use the tenant from the JWT, never the query param
+        var tenantId = IsSuperAdmin() ? issuerId : GetTenantId();
+
         if (pageSize > 200) pageSize = 200;
 
         InvoiceStatus? statusFilter = null;
@@ -87,10 +120,10 @@ public sealed class InvoicesController : ControllerBase
         }
 
         var (invoices, total) = await _invoiceRepo.GetByIssuerFilteredAsync(
-            issuerId, page, pageSize, search, statusFilter, dateFrom, dateTo, ct);
+            tenantId, page, pageSize, search, statusFilter, dateFrom, dateTo, ct);
 
         var (issuedThisMonth, amountThisMonth, pending, accepted) =
-            await _invoiceRepo.GetStatsAsync(issuerId, ct);
+            await _invoiceRepo.GetStatsAsync(tenantId, ct);
 
         var dtos = invoices.Select(i => new InvoiceListDto(
             i.Id, i.InvoiceNumber, i.SeriesCode,
@@ -123,6 +156,11 @@ public sealed class InvoicesController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> Issue(Guid id, CancellationToken ct)
     {
+        // IDOR guard: verify ownership before dispatching command
+        var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
+        if (invoice is null) return NotFound();
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
         var command = new IssueInvoiceCommand(id, GetUserId(), GetUserEmail(), GetIpAddress());
         var result  = await _mediator.Send(command, ct);
         return Ok(result);
@@ -139,6 +177,11 @@ public sealed class InvoicesController : ControllerBase
         [FromBody] CancelInvoiceRequestDto body,
         CancellationToken ct)
     {
+        // IDOR guard: verify ownership before dispatching command
+        var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
+        if (invoice is null) return NotFound();
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
         var command = new CancelInvoiceCommand(id, body.Reason, GetUserId(), GetUserEmail(), GetIpAddress());
         await _mediator.Send(command, ct);
         return NoContent();
@@ -152,6 +195,11 @@ public sealed class InvoicesController : ControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> Submit(Guid id, CancellationToken ct)
     {
+        // IDOR guard: verify ownership before dispatching command
+        var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
+        if (invoice is null) return NotFound();
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
         var command = new SubmitInvoiceToAEATCommand(id, GetUserId(), GetUserEmail(), GetIpAddress());
         var result  = await _mediator.Send(command, ct);
         return Ok(result);
@@ -163,6 +211,11 @@ public sealed class InvoicesController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<InvoiceRecordDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetRecords(Guid id, CancellationToken ct)
     {
+        // IDOR guard: verify ownership before returning records
+        var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
+        if (invoice is null) return NotFound();
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
         var records = await _recordRepo.GetByInvoiceIdAsync(id, ct);
 
         var dtos = records.Select(r => new InvoiceRecordDto(
@@ -182,14 +235,15 @@ public sealed class InvoicesController : ControllerBase
     [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> GetQr(Guid id, CancellationToken ct)
     {
+        // IDOR guard: load invoice first to verify ownership
+        var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
+        if (invoice is null) return NotFound();
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
         var pngBytes = await _mediator.Send(new GetInvoiceQrQuery(id), ct);
 
         if (pngBytes is null)
         {
-            // Could be not found OR invoice not yet issued — differentiate via existence check.
-            var exists = await _invoiceRepo.GetByIdAsync(id, ct) is not null;
-            if (!exists) return NotFound();
-
             return UnprocessableEntity(new ProblemDetails
             {
                 Title  = "QR no disponible",
@@ -212,6 +266,9 @@ public sealed class InvoicesController : ControllerBase
         var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
         if (invoice is null) return NotFound();
 
+        // IDOR guard: verify ownership
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
         var xml = await _xmlService.GenerateXmlAsync(invoice, ct: ct);
 
         return Content(xml, "application/xml");
@@ -225,15 +282,18 @@ public sealed class InvoicesController : ControllerBase
     [SwaggerOperation(Summary = "Get the global VeriFactu ledger for an issuer")]
     [ProducesResponseType(typeof(IReadOnlyList<LedgerEntryDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetLedger(
-        [FromQuery] Guid issuerId,
+        [FromQuery] Guid issuerId,    // kept for API compatibility — ignored unless SuperAdmin
         [FromQuery] int  page     = 1,
         [FromQuery] int  pageSize = 50,
         CancellationToken ct = default)
     {
+        // IDOR fix: always use the tenant from the JWT, never the query param
+        var tenantId = IsSuperAdmin() ? issuerId : GetTenantId();
+
         if (pageSize > 200) pageSize = 200;
 
         var (invoices, _) = await _invoiceRepo.GetByIssuerFilteredAsync(
-            issuerId, page, pageSize, ct: ct);
+            tenantId, page, pageSize, ct: ct);
 
         if (!invoices.Any())
             return Ok(Array.Empty<LedgerEntryDto>());
@@ -253,7 +313,9 @@ public sealed class InvoicesController : ControllerBase
                 return new LedgerEntryDto(
                     RecordId:        r.Id,
                     InvoiceId:       inv.Id,
-                    FullNumber:      $"{inv.SeriesCode}-{inv.InvoiceNumber}",
+                    FullNumber:      inv.InvoiceNumber is not null
+                                         ? $"{inv.SeriesCode}-{inv.InvoiceNumber}"
+                                         : inv.SeriesCode,
                     CustomerName:    inv.Customer?.Name  ?? "",
                     CustomerTaxId:   inv.Customer?.TaxId ?? "",
                     IssueDate:       inv.IssueDate,
@@ -284,8 +346,33 @@ public sealed class InvoicesController : ControllerBase
         ?? User.FindFirst("email")?.Value
         ?? "unknown@unknown.com";
 
+    /// <summary>
+    /// Returns the tenant ID from the JWT "tenantId" claim.
+    /// Falls back to the NameIdentifier (sub) claim for backwards compatibility.
+    /// </summary>
+    private Guid GetTenantId()
+    {
+        var v = User.FindFirst("tenantId")?.Value
+             ?? User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        return Guid.TryParse(v, out var g) ? g : Guid.Empty;
+    }
+
+    private bool IsSuperAdmin()
+        => User.IsInRole("SuperAdmin");
+
+    /// <summary>
+    /// Returns the real client IP address.
+    /// Honours X-Forwarded-For set by a trusted reverse proxy (nginx, CloudFlare, etc.).
+    /// The first IP in the comma-separated list is the original client.
+    /// </summary>
     private string? GetIpAddress()
-        => HttpContext.Connection.RemoteIpAddress?.ToString();
+    {
+        // Honour X-Forwarded-For set by trusted reverse proxy
+        var forwarded = HttpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(forwarded))
+            return forwarded.Split(',')[0].Trim(); // first IP is the client
+        return HttpContext.Connection.RemoteIpAddress?.ToString();
+    }
 }
 
 public record CancelInvoiceRequestDto(string Reason);

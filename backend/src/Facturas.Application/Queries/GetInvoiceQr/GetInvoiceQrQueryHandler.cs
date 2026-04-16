@@ -39,7 +39,7 @@ public sealed class GetInvoiceQrQueryHandler : IRequestHandler<GetInvoiceQrQuery
 
         return _qr.GenerateVerificationQrBytes(
             issuerTaxId:   issuer.TaxId,
-            invoiceNumber: invoice.InvoiceNumber,
+            invoiceNumber: invoice.InvoiceNumber!, // Non-null: QR only available for issued invoices
             issueDate:     invoice.IssueDate,
             totalAmount:   invoice.TotalAmount,
             contentHash:   altaRecord.ContentHash);

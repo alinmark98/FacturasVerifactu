@@ -7,7 +7,7 @@ public record InvoiceDto(
     Guid                        IssuerId,
     Guid                        CustomerId,
     string                      SeriesCode,
-    string                      InvoiceNumber,
+    string?                     InvoiceNumber,  // Null while Draft
     InvoiceType                 InvoiceType,
     InvoiceStatus               Status,
     DateTimeOffset              IssueDate,
@@ -16,6 +16,7 @@ public record InvoiceDto(
     decimal                     ExchangeRate,
     decimal                     TotalTaxableBase,
     decimal                     TotalTaxAmount,
+    decimal                     TotalWithholdingAmount,
     decimal                     TotalAmount,
     string?                     Notes,
     Guid?                       RectifiedInvoiceId,
@@ -42,11 +43,12 @@ public record CreateInvoiceDto(
     decimal                           ExchangeRate  = 1m,
     string?                           Notes         = null,
     Guid?                             RectifiedInvoiceId   = null,
-    string?                           RectificationReason  = null);
+    string?                           RectificationReason  = null,
+    string?                           RectificationMethod  = null);  // "Substitution" | "Differences"
 
 public record InvoiceListDto(
     Guid           Id,
-    string         InvoiceNumber,
+    string?        InvoiceNumber,  // Null while Draft
     string         SeriesCode,
     InvoiceType    InvoiceType,
     InvoiceStatus  Status,

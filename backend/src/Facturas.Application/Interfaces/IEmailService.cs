@@ -6,14 +6,30 @@ namespace Facturas.Application.Interfaces;
 /// </summary>
 public interface IEmailService
 {
-    /// <summary>
-    /// Sends a password-reset email containing a single-use link.
-    /// The caller is responsible for generating and hashing the token;
-    /// this method only formats and delivers the message.
-    /// </summary>
+    /// <summary>Sends a password-reset email containing a single-use link.</summary>
     Task SendPasswordResetEmailAsync(
         string toEmail,
         string resetLink,
+        string appName,
+        CancellationToken ct = default);
+
+    /// <summary>Sends an email-verification link to a newly registered user.</summary>
+    Task SendEmailVerificationAsync(
+        string toEmail,
+        string verificationLink,
+        string appName,
+        CancellationToken ct = default);
+
+    /// <summary>
+    /// Sends a team-invitation email to a new user.
+    /// The invite link navigates to the frontend accept-invite page where the
+    /// recipient sets their password and activates their account.
+    /// </summary>
+    Task SendUserInvitationAsync(
+        string toEmail,
+        string inviterName,
+        string tenantName,
+        string inviteLink,
         string appName,
         CancellationToken ct = default);
 }

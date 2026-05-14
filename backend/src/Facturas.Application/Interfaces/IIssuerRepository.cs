@@ -30,6 +30,9 @@ public record IssuerSummary(
 public interface IIssuerRepository
 {
     Task<Issuer?> GetByIdAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>Loads the issuer together with its logo (table-split entity). Use only when the logo is needed.</summary>
+    Task<Issuer?> GetByIdWithLogoAsync(Guid id, CancellationToken ct = default);
     Task<Issuer?> GetByTaxIdAsync(string taxId, CancellationToken ct = default);
 
     /// <summary>Lookup by company contact email (fiscal identity, not login email).</summary>

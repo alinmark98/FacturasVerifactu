@@ -17,5 +17,12 @@ public enum InvoiceStatus
     /// No Anulacion VeriFactu record is generated — the rectificativa itself is the
     /// correction mechanism per RD 1007/2023. AEAT still holds the original as Accepted.
     /// </summary>
-    Rectified = 6
+    Rectified = 6,
+    /// <summary>
+    /// Soft-deleted draft. The document was discarded before issuance.
+    /// No invoice number was ever assigned; no VeriFactu record exists.
+    /// Hidden from workspace views but retained for audit trail integrity.
+    /// ONLY reachable from Draft — issued documents cannot be voided.
+    /// </summary>
+    Voided = 7
 }

@@ -6,6 +6,14 @@ namespace Facturas.Application.Interfaces;
 public interface IInvoiceRepository
 {
     Task<Invoice?> GetByIdAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>
+    /// Loads an invoice together with its Lines collection.
+    /// Required by UpdateInvoiceCommandHandler so that EF Core can track
+    /// orphan lines for deletion when the draft is updated.
+    /// </summary>
+    Task<Invoice?> GetByIdWithLinesAsync(Guid id, CancellationToken ct = default);
+
     Task<Invoice?> GetByNumberAsync(Guid issuerId, string invoiceNumber, CancellationToken ct = default);
     Task<bool> ExistsByNumberAsync(Guid issuerId, string invoiceNumber, CancellationToken ct = default);
 

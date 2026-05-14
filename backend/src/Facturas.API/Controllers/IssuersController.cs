@@ -353,7 +353,7 @@ public sealed class IssuersController : ControllerBase
                 Status = StatusCodes.Status400BadRequest,
             });
 
-        var issuer = await _issuers.GetByIdAsync(id, ct);
+        var issuer = await _issuers.GetByIdWithLogoAsync(id, ct);
         if (issuer is null) return NotFound();
 
         issuer.SetLogo(dto.LogoBase64);
@@ -369,12 +369,12 @@ public sealed class IssuersController : ControllerBase
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetLogo(Guid id, CancellationToken ct)
     {
-        var issuer = await _issuers.GetByIdAsync(id, ct);
+        var issuer = await _issuers.GetByIdWithLogoAsync(id, ct);
         if (issuer is null) return NotFound();
 
         // ETag + Cache-Control so browsers can cache and avoid re-downloading.
         // The ETag is a short hash of the base64 content — changes only on upload/delete.
-        if (issuer.LogoBase64 is { Length: > 0 } logo)
+        if (issuer.Logo?.Data is { Length: > 0 } logo)
         {
             var hash = Convert.ToHexString(
                 SHA256.HashData(Encoding.UTF8.GetBytes(logo))[..8]);
@@ -387,7 +387,7 @@ public sealed class IssuersController : ControllerBase
                 return StatusCode(StatusCodes.Status304NotModified);
         }
 
-        return Ok(new LogoResponseDto(issuer.LogoBase64));
+        return Ok(new LogoResponseDto(issuer.Logo?.Data));
     }
 
     /// <summary>

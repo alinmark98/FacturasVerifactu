@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useForm } from 'react-hook-form'
+import { useForm, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { UserPlus, MoreVertical, Mail, ShieldCheck, ShieldOff, UserX, UserCheck, RefreshCw } from 'lucide-react'
-import { teamApi, INVITABLE_ROLES, ROLE_LABELS, type TeamMember, type InvitableRole } from '../../api/team'
+import { UserPlus, MoreVertical, Mail, ShieldCheck, ShieldOff, UserX, UserCheck, RefreshCw, Briefcase, BookOpen, Eye } from 'lucide-react'
+import { teamApi, ROLE_LABELS, type TeamMember, type InvitableRole } from '../../api/team'
 import { useAuthStore } from '../../store/authStore'
+import { Select, type SelectOption } from '../../components/ui/Select'
 
 // ── Role badge ────────────────────────────────────────────────────────────────
 
@@ -26,6 +27,27 @@ function RoleBadge({ role }: { role: string }) {
 
 // ── Invite form ───────────────────────────────────────────────────────────────
 
+const ROLE_OPTIONS: SelectOption[] = [
+  {
+    value:       'Manager',
+    label:       'Gestor',
+    description: 'Crea, emite y cancela facturas y presupuestos.',
+    icon:        <Briefcase className="h-4 w-4 text-emerald-600" />,
+  },
+  {
+    value:       'Accountant',
+    label:       'Contable',
+    description: 'Solo lectura y exportación (XML, QR, libro mayor).',
+    icon:        <BookOpen className="h-4 w-4 text-violet-600" />,
+  },
+  {
+    value:       'Viewer',
+    label:       'Visor',
+    description: 'Solo lectura, sin exportación.',
+    icon:        <Eye className="h-4 w-4 text-gray-500" />,
+  },
+]
+
 const inviteSchema = z.object({
   email: z.string().email('Email no válido'),
   role:  z.enum(['Manager', 'Accountant', 'Viewer'] as const),
@@ -36,7 +58,7 @@ function InviteForm({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient()
   const [apiError, setApiError] = useState<string | null>(null)
 
-  const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<InviteValues>({
+  const { register, control, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<InviteValues>({
     resolver: zodResolver(inviteSchema),
     defaultValues: { role: 'Accountant' },
   })
@@ -71,21 +93,18 @@ function InviteForm({ onDone }: { onDone: () => void }) {
           {errors.email && <p className="text-[11px] text-error px-1">{errors.email.message}</p>}
         </div>
 
-        <select
-          className="px-3 py-2.5 bg-surface-container-lowest border border-outline-variant/30 rounded-xl text-sm text-on-surface outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
-          {...register('role')}
-        >
-          {INVITABLE_ROLES.map((r) => (
-            <option key={r} value={r}>{ROLE_LABELS[r]}</option>
-          ))}
-        </select>
-      </div>
-
-      {/* Role descriptions */}
-      <div className="text-[11.5px] text-on-surface-variant space-y-0.5 px-1">
-        <p><strong className="text-emerald-700">Gestor:</strong> crea, emite y cancela facturas y presupuestos.</p>
-        <p><strong className="text-violet-700">Contable:</strong> solo lectura y exportación (XML, QR, libro mayor).</p>
-        <p><strong className="text-gray-600">Visor:</strong> solo lectura, sin exportación.</p>
+        <Controller
+          control={control}
+          name="role"
+          render={({ field }) => (
+            <Select
+              options={ROLE_OPTIONS}
+              value={field.value}
+              onChange={(v) => field.onChange(v)}
+              triggerClass="h-[42px] px-3.5 pr-9 min-w-[140px]"
+            />
+          )}
+        />
       </div>
 
       {apiError && (

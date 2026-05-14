@@ -1,3 +1,4 @@
+using Facturas.Domain.Enums;
 using Facturas.Domain.Exceptions;
 
 namespace Facturas.Domain.Entities;
@@ -46,17 +47,33 @@ public sealed class Issuer : BaseEntity
     /// <summary>12-byte GCM nonce paired with <see cref="EncryptedCertBlob"/>.</summary>
     public byte[]? CertIv { get; private set; }
 
-    // ── Logo ──────────────────────────────────────────────────────────────────
-    /// <summary>Base64-encoded company logo (PNG/JPEG). Used in PDF exports.</summary>
-    public string? LogoBase64 { get; private set; }
+    // ── Logo (table-split entity — only loaded with explicit Include) ─────────
+    private IssuerLogo? _logo;
+    public IssuerLogo? Logo => _logo;
 
-    // ── VeriFactu mode ────────────────────────────────────────────────────────
+    // ── Subscription & compliance ─────────────────────────────────────────────
+
     /// <summary>
-    /// Whether this issuer is subject to mandatory VeriFactu submission to AEAT.
-    /// RD 1007/2023 + Orden HAC/1177/2024: obligation starts at different dates per contributor type.
-    /// Default: true (submit immediately).
+    /// Billing tier. Controls which workspace features are accessible.
+    /// Default: Growth (all existing tenants before plan system was introduced).
     /// </summary>
-    public bool VeriFactuMandatory { get; private set; } = true;
+    public SubscriptionPlan Plan { get; private set; } = SubscriptionPlan.Growth;
+
+    /// <summary>
+    /// Whether and how fiscal compliance (VeriFactu / hash chain) applies at issuance.
+    ///
+    /// BACKWARDS-COMPAT NOTE:
+    ///   Pre-existing field VeriFactuMandatory is now a derived property of this enum.
+    ///   Setting ComplianceMode automatically keeps VeriFactuMandatory in sync.
+    ///   All callers that read VeriFactuMandatory continue to work unchanged.
+    /// </summary>
+    public ComplianceMode ComplianceMode { get; private set; } = ComplianceMode.VeriFactu;
+
+    /// <summary>
+    /// Derived from ComplianceMode for backwards compatibility.
+    /// True when this issuer submits VeriFactu records to AEAT.
+    /// </summary>
+    public bool VeriFactuMandatory => ComplianceMode == ComplianceMode.VeriFactu;
 
     // ── State ─────────────────────────────────────────────────────────────────
     public bool IsActive { get; private set; } = true;
@@ -170,10 +187,28 @@ public sealed class Issuer : BaseEntity
 
     // ── Configuration ─────────────────────────────────────────────────────────
 
-    /// <summary>Configures whether this issuer must submit VeriFactu records to AEAT.</summary>
-    public void SetVeriFactuMode(bool mandatory) => VeriFactuMandatory = mandatory;
+    /// <summary>
+    /// Sets the compliance mode for this issuer.
+    /// Updates how issuance works: None (simple), LocalChain (internal audit), VeriFactu (full AEAT).
+    /// </summary>
+    public void SetComplianceMode(ComplianceMode mode) => ComplianceMode = mode;
 
-    public void SetLogo(string? logoBase64) => LogoBase64 = logoBase64;
+    /// <summary>
+    /// Backwards-compatible shim. Use SetComplianceMode for new code.
+    /// mandatory=true  → ComplianceMode.VeriFactu
+    /// mandatory=false → ComplianceMode.LocalChain (keeps hash chain, skips AEAT submission)
+    /// </summary>
+    public void SetVeriFactuMode(bool mandatory)
+        => ComplianceMode = mandatory ? ComplianceMode.VeriFactu : ComplianceMode.LocalChain;
+
+    /// <summary>Upgrades or downgrades the subscription plan for this tenant.</summary>
+    public void SetPlan(SubscriptionPlan plan) => Plan = plan;
+
+    public void SetLogo(string? logoBase64)
+    {
+        _logo ??= new IssuerLogo { IssuerId = Id };
+        _logo.SetData(logoBase64);
+    }
 
     public void SetIban(string? iban)
         => Iban = string.IsNullOrWhiteSpace(iban)

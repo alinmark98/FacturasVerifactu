@@ -16,6 +16,8 @@ import {
   Paintbrush,
   Lock,
   Users,
+  Download,
+  DatabaseZap,
 } from 'lucide-react'
 import TeamTab from './TeamTab'
 import { Button } from '../../components/ui/Button'
@@ -709,11 +711,127 @@ export default function TenantSettingsPage() {
               </form>
             </div>
           </div>
+
+          {/* GDPR Art. 20 — Data portability */}
+          <GdprExportCard />
         </div>
       )}
 
       {/* ── Tab: Equipo ───────────────────────────────────────────────────────── */}
       {activeTab === 'equipo' && <TeamTab />}
+    </div>
+  )
+}
+
+// ── GDPR Art. 20 — Data portability card ─────────────────────────────────────
+
+function GdprExportCard() {
+  const [loading, setLoading] = useState(false)
+  const [error,   setError]   = useState<string | null>(null)
+  const [done,    setDone]    = useState(false)
+
+  const handleExport = async () => {
+    setLoading(true)
+    setError(null)
+    setDone(false)
+    try {
+      const { data, headers } = await apiClient.get('/account/data-export', {
+        responseType: 'blob',
+      })
+      // Derive filename from Content-Disposition header or fall back to a sensible default
+      const cd       = headers['content-disposition'] as string | undefined
+      const match    = cd?.match(/filename="?([^"]+)"?/)
+      const filename = match?.[1] ?? `datos-facturas-${new Date().toISOString().slice(0, 10)}.json`
+
+      const url  = URL.createObjectURL(new Blob([data], { type: 'application/json' }))
+      const link = document.createElement('a')
+      link.href     = url
+      link.download = filename
+      link.click()
+      URL.revokeObjectURL(url)
+      setDone(true)
+    } catch (err: any) {
+      const status = err?.response?.status
+      if (status === 429) {
+        setError('Límite alcanzado. Puedes exportar tus datos un máximo de 3 veces por hora.')
+      } else {
+        setError('No se pudo generar la exportación. Inténtalo de nuevo.')
+      }
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/10 overflow-hidden">
+      <div className="px-6 py-4 border-b border-outline-variant/10 flex items-center gap-2">
+        <DatabaseZap className="h-4 w-4 text-on-surface-variant" />
+        <h2 className="text-[13px] font-semibold text-on-surface">Portabilidad de datos</h2>
+        <span className="ml-auto text-[11px] font-medium text-on-surface-variant/60 bg-surface-container px-2 py-0.5 rounded-full">
+          RGPD Art. 20
+        </span>
+      </div>
+
+      <div className="p-6 space-y-4">
+        <p className="text-[13px] text-on-surface-variant leading-relaxed">
+          Descarga una copia completa de todos tus datos: empresa, usuarios, clientes, productos,
+          facturas, presupuestos y el libro mayor VeriFactu. El archivo se descarga en formato{' '}
+          <span className="font-medium text-on-surface">JSON legible por máquina</span>, compatible
+          con cualquier sistema de contabilidad o migración.
+        </p>
+
+        <ul className="grid grid-cols-2 gap-x-6 gap-y-1 text-[12px] text-on-surface-variant">
+          {[
+            'Datos de la empresa', 'Clientes y contactos',
+            'Facturas y líneas',   'Presupuestos',
+            'Catálogo de productos', 'Libro mayor VeriFactu',
+            'Usuarios del equipo',   'Metadatos de exportación',
+          ].map((item) => (
+            <li key={item} className="flex items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+              {item}
+            </li>
+          ))}
+        </ul>
+
+        <div className="flex items-center gap-3 pt-1">
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+          >
+            {loading ? (
+              <>
+                <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+                </svg>
+                Generando...
+              </>
+            ) : (
+              <>
+                <Download className="h-4 w-4" />
+                Exportar mis datos
+              </>
+            )}
+          </button>
+
+          {done && !error && (
+            <span className="flex items-center gap-1.5 text-[12px] text-emerald-700">
+              <CheckCircle2 className="h-4 w-4" />
+              Archivo descargado
+            </span>
+          )}
+          {error && (
+            <span className="text-[12px] text-red-600">{error}</span>
+          )}
+        </div>
+
+        <p className="text-[11px] text-on-surface-variant/50">
+          Máximo 3 exportaciones por hora · No incluye contraseñas ni tokens de seguridad
+        </p>
+      </div>
     </div>
   )
 }

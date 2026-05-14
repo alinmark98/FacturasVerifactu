@@ -222,11 +222,11 @@ try
     {
         options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
 
-        // Endpoints de autenticación: max 5 intentos / 15 minutos por IP
+        // Endpoints de autenticación: max 5 intentos / 15 minutos por IP (dev: 1000/min sin bloqueo)
         options.AddFixedWindowLimiter("auth", limiterOptions =>
         {
-            limiterOptions.PermitLimit          = 5;
-            limiterOptions.Window               = TimeSpan.FromMinutes(15);
+            limiterOptions.PermitLimit          = builder.Environment.IsDevelopment() ? 1000 : 5;
+            limiterOptions.Window               = builder.Environment.IsDevelopment() ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(15);
             limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
             limiterOptions.QueueLimit           = 0;
         });
@@ -250,6 +250,25 @@ try
                     Window               = TimeSpan.FromMinutes(1),
                     QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
                     QueueLimit           = 10
+                });
+        });
+
+        // Data export (GDPR Art. 20): max 3 exports per hour per user — heavy query
+        options.AddPolicy("export", httpContext =>
+        {
+            var userId = httpContext.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                      ?? httpContext.User.FindFirst("sub")?.Value;
+            var partitionKey = !string.IsNullOrEmpty(userId)
+                ? $"user:{userId}"
+                : $"ip:{httpContext.Connection.RemoteIpAddress}";
+
+            return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ =>
+                new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit          = builder.Environment.IsDevelopment() ? 100 : 3,
+                    Window               = TimeSpan.FromHours(1),
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    QueueLimit           = 0
                 });
         });
 

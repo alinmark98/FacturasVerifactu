@@ -1,7 +1,10 @@
 using Facturas.Application.Commands.CancelInvoice;
 using Facturas.Application.Commands.CreateInvoice;
+using Facturas.Application.Commands.DuplicateInvoice;
 using Facturas.Application.Commands.IssueInvoice;
 using Facturas.Application.Commands.SubmitInvoiceToAEAT;
+using Facturas.Application.Commands.UpdateInvoice;
+using Facturas.Application.Commands.VoidInvoice;
 using Facturas.Application.DTOs;
 using Facturas.Application.Interfaces;
 using Facturas.Application.Queries.GetInvoiceById;
@@ -146,6 +149,59 @@ public sealed class InvoicesController : ControllerBase
                 TotalAmountThisMonth: amountThisMonth,
                 PendingInvoices:      pending,
                 AcceptedByAeat:       accepted)));
+    }
+
+    /// <summary>Updates a Draft invoice (fields and lines). Forbidden on issued invoices.</summary>
+    [HttpPut("{id:guid}")]
+    [SwaggerOperation(Summary = "Update a draft invoice")]
+    [ProducesResponseType(typeof(InvoiceDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> Update(
+        Guid id,
+        [FromBody] UpdateInvoiceDto dto,
+        CancellationToken ct)
+    {
+        var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
+        if (invoice is null) return NotFound();
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
+        var command = new UpdateInvoiceCommand(id, dto, GetUserId(), GetUserEmail(), GetIpAddress());
+        var result  = await _mediator.Send(command, ct);
+        return Ok(result);
+    }
+
+    /// <summary>Soft-deletes a Draft invoice (Voided). Cannot be undone; no fiscal record is created.</summary>
+    [HttpDelete("{id:guid}")]
+    [SwaggerOperation(Summary = "Void (soft-delete) a draft invoice")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> Void(Guid id, CancellationToken ct)
+    {
+        var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
+        if (invoice is null) return NotFound();
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
+        var command = new VoidInvoiceCommand(id, GetUserId(), GetUserEmail(), GetIpAddress());
+        await _mediator.Send(command, ct);
+        return NoContent();
+    }
+
+    /// <summary>Duplicates any invoice as a new Draft with today's date. The duplicate is unlinked from the original.</summary>
+    [HttpPost("{id:guid}/duplicate")]
+    [SwaggerOperation(Summary = "Duplicate an invoice as a new draft")]
+    [ProducesResponseType(typeof(InvoiceDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Duplicate(Guid id, CancellationToken ct)
+    {
+        var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
+        if (invoice is null) return NotFound();
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
+        var command = new DuplicateInvoiceCommand(id, GetUserId(), GetUserEmail(), GetIpAddress());
+        var result  = await _mediator.Send(command, ct);
+        return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
     }
 
     /// <summary>Transitions a Draft invoice to Issued and creates its VeriFactu Alta record.</summary>

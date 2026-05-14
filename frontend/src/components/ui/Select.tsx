@@ -171,7 +171,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
         {/* ── Dropdown panel ─────────────────────────────────────────────── */}
         <div
           className={clsx(
-            'absolute z-50 left-0 right-0 mt-1.5 overflow-hidden',
+            'absolute z-50 left-0 mt-1.5 overflow-hidden',
+            hasDescriptions ? 'min-w-[260px]' : 'right-0',
             'bg-surface-container-lowest rounded-2xl border border-outline-variant/15',
             'shadow-[0_8px_30px_rgba(0,0,0,0.12)]',
             'transition-all duration-150 origin-top',

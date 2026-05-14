@@ -18,6 +18,7 @@ public sealed class FacturasDbContext : DbContext
     public FacturasDbContext(DbContextOptions<FacturasDbContext> options) : base(options) { }
 
     public DbSet<Issuer>                Issuers               => Set<Issuer>();
+    public DbSet<IssuerLogo>            IssuerLogos           => Set<IssuerLogo>();
     public DbSet<TenantUser>            TenantUsers           => Set<TenantUser>();
     public DbSet<Customer>              Customers             => Set<Customer>();
     public DbSet<Invoice>               Invoices              => Set<Invoice>();

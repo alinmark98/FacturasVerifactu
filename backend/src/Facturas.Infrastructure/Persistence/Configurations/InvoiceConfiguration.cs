@@ -162,6 +162,10 @@ public sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
         builder.HasIndex(x => x.IssueDate)
             .HasDatabaseName("ix_invoices_issue_date");
 
+        // Covering index for all analytics queries that filter issuer + date range
+        builder.HasIndex(x => new { x.IssuerId, x.IssueDate })
+            .HasDatabaseName("ix_invoices_issuer_id_issue_date");
+
         builder.HasIndex(x => x.Status)
             .HasDatabaseName("ix_invoices_status");
 

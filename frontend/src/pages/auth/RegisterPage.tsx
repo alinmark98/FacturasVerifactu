@@ -68,7 +68,7 @@ export default function RegisterPage() {
         acceptsPrivacyPolicy: true,
       })
       login(res.user, res.accessToken)
-      navigate('/dashboard', { replace: true })
+      navigate('/verify-email', { replace: true, state: { justRegistered: true, email: values.email } })
     } catch (err: any) {
       const msg = err?.response?.data?.error
       setApiError(msg ?? 'Error al crear la cuenta. Inténtalo de nuevo.')

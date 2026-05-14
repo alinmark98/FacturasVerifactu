@@ -16,6 +16,7 @@ import InvoiceDetailPage from './pages/invoices/InvoiceDetailPage'
 import CounterpartyListPage from './pages/counterparties/CounterpartyListPage'
 import VeriFactuLedgerPage from './pages/verifactu/VeriFactuLedgerPage'
 import TenantSettingsPage from './pages/settings/TenantSettingsPage'
+import AnalyticsPage from './pages/analytics/AnalyticsPage'
 import ProductsPage from './pages/products/ProductsPage'
 import QuoteListPage from './pages/quotes/QuoteListPage'
 import QuoteCreatePage from './pages/quotes/QuoteCreatePage'
@@ -101,6 +102,7 @@ export default function App() {
         <Route path="quotes/:id/edit" element={<QuoteEditPage />} />
         <Route path="counterparties" element={<CounterpartyListPage />} />
         <Route path="products" element={<ProductsPage />} />
+        <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="verifactu" element={<VeriFactuLedgerPage />} />
         <Route path="settings" element={<TenantSettingsPage />} />
       </Route>

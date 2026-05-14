@@ -6,6 +6,22 @@ using Facturas.Domain.Exceptions;
 using MediatR;
 using Microsoft.Extensions.Logging;
 
+// ARCHITECTURE NOTE:
+// IssueInvoiceCommandHandler orchestrates the lifecycle transition from Draft to Issued.
+// The behaviour forks based on the issuer's ComplianceMode:
+//
+//   ComplianceMode.None       → Simple issuance: number assigned, document locked.
+//                               No InvoiceRecord, no hash chain, no AEAT submission.
+//                               Appropriate for Starter plan / non-mandated businesses.
+//
+//   ComplianceMode.LocalChain → As None, PLUS: InvoiceRecord created + hash computed.
+//                               Record is never submitted to AEAT (worker skips it).
+//                               Provides tamper-evident local audit trail.
+//
+//   ComplianceMode.VeriFactu  → Full compliance: InvoiceRecord + hash + AEAT submission.
+//                               Worker picks up Pending records and submits via SOAP.
+
+
 namespace Facturas.Application.Commands.IssueInvoice;
 
 public sealed class IssueInvoiceCommandHandler
@@ -18,6 +34,7 @@ public sealed class IssueInvoiceCommandHandler
     private readonly ICustomerRepository           _customers;
     private readonly IAuditLogRepository           _auditLogs;
     private readonly IHashService                  _hashService;
+    private readonly IFeatureGateService           _featureGate;
     private readonly IUnitOfWork                   _uow;
     private readonly ILogger<IssueInvoiceCommandHandler> _logger;
 
@@ -29,6 +46,7 @@ public sealed class IssueInvoiceCommandHandler
         ICustomerRepository customers,
         IAuditLogRepository auditLogs,
         IHashService hashService,
+        IFeatureGateService featureGate,
         IUnitOfWork uow,
         ILogger<IssueInvoiceCommandHandler> logger)
     {
@@ -39,6 +57,7 @@ public sealed class IssueInvoiceCommandHandler
         _customers   = customers;
         _auditLogs   = auditLogs;
         _hashService = hashService;
+        _featureGate = featureGate;
         _uow         = uow;
         _logger      = logger;
     }
@@ -113,16 +132,38 @@ public sealed class IssueInvoiceCommandHandler
                 }
             }
 
-            // ── Skip VeriFactu submission if not mandatory for this issuer ───────
-            // VERIFACTU-002 FIX: Orden HAC/1177/2024 establishes a phased obligation calendar.
-            // Issuers with VeriFactuMandatory=false maintain the local hash chain
-            // but records are created in a non-submitting state (SubmissionState.Pending
-            // will be skipped by the worker if the flag is false).
-            if (!issuer.VeriFactuMandatory)
+            // ── Compliance mode gate ──────────────────────────────────────────────
+            // ComplianceMode.None → simple issuance only. No hash chain, no AEAT.
+            // The invoice is issued (numbered + locked) but no InvoiceRecord is created.
+            // This is the correct behaviour for Starter plan / non-mandated businesses.
+            if (!_featureGate.RequiresHashChain(issuer.ComplianceMode))
             {
                 _logger.LogInformation(
-                    "VeriFactu: emisor {IssuerId} tiene VeriFactuMandatory=false — " +
-                    "se registra la cadena local pero no se enviará a AEAT.",
+                    "Issuance: issuer {IssuerId} has ComplianceMode={Mode} — " +
+                    "simple issuance only, no hash chain created.",
+                    issuer.Id, issuer.ComplianceMode);
+
+                var simpleAudit = AuditLog.Create(
+                    "Invoice", invoice.Id, "INVOICE_ISSUED_SIMPLE",
+                    command.UserId, command.UserEmail,
+                    JsonSerializer.Serialize(new
+                    {
+                        InvoiceNumber = invoiceNumber,
+                        invoice.TotalAmount,
+                        ComplianceMode = issuer.ComplianceMode.ToString(),
+                    }),
+                    command.IpAddress);
+                await _auditLogs.AddAsync(simpleAudit, ct);
+
+                await _uow.SaveChangesAsync(ct);
+                return new IssueInvoiceResult(invoice.Id, string.Empty, DateTimeOffset.UtcNow);
+            }
+
+            if (!_featureGate.RequiresAeatSubmission(issuer.ComplianceMode))
+            {
+                _logger.LogInformation(
+                    "VeriFactu: issuer {IssuerId} has ComplianceMode=LocalChain — " +
+                    "hash chain maintained locally, NOT submitted to AEAT.",
                     issuer.Id);
             }
 

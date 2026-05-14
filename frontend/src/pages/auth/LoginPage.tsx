@@ -32,8 +32,12 @@ export default function LoginPage() {
       const res = await authApi.login(values)
       login(res.user, res.accessToken)
       navigate(isSuperAdmin(res.user) ? '/admin' : '/dashboard', { replace: true })
-    } catch {
-      setApiError('Email o contraseña incorrectos.')
+    } catch (err: any) {
+      if (err?.response?.status === 429) {
+        setApiError('Demasiados intentos. Espera unos minutos antes de volver a intentarlo.')
+      } else {
+        setApiError('Email o contraseña incorrectos.')
+      }
     }
   }
 

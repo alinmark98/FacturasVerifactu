@@ -13,6 +13,9 @@ public sealed class IssuerRepository : IIssuerRepository
     public Task<Issuer?> GetByIdAsync(Guid id, CancellationToken ct = default)
         => _db.Issuers.FirstOrDefaultAsync(i => i.Id == id, ct);
 
+    public Task<Issuer?> GetByIdWithLogoAsync(Guid id, CancellationToken ct = default)
+        => _db.Issuers.Include(i => i.Logo).FirstOrDefaultAsync(i => i.Id == id, ct);
+
     public Task<Issuer?> GetByTaxIdAsync(string taxId, CancellationToken ct = default)
         => _db.Issuers.FirstOrDefaultAsync(
             i => i.TaxId == taxId.ToUpperInvariant(), ct);

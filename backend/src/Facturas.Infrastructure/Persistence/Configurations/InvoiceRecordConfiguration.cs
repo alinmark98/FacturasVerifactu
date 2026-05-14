@@ -108,6 +108,11 @@ public sealed class InvoiceRecordConfiguration : IEntityTypeConfiguration<Invoic
         builder.HasIndex(x => x.InvoiceId)
             .HasDatabaseName("ix_invoice_records_invoice_id");
 
+        // Partial index: covers the avgDays JOIN — only rows with a response from AEAT
+        builder.HasIndex(x => new { x.InvoiceId, x.AcknowledgedAt })
+            .HasFilter("acknowledged_at IS NOT NULL")
+            .HasDatabaseName("ix_invoice_records_invoice_acknowledged");
+
         // Uniqueness is scoped per issuer: each issuer has its own sequential chain
         // starting at 1. A global unique index would collide across tenants.
         builder.HasIndex(x => new { x.IssuerId, x.SequenceNumber })

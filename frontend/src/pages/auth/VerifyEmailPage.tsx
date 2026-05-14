@@ -1,17 +1,24 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useSearchParams, Link } from 'react-router-dom'
+import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom'
 import { Icon } from '../../components/ui/Icon'
 import { authApi } from '../../api/auth'
 import { useAuthStore } from '../../store/authStore'
 
-type State = 'verifying' | 'success' | 'error' | 'no-token'
+type State = 'verifying' | 'success' | 'error' | 'no-token' | 'check-inbox'
 
 export default function VerifyEmailPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const location = useLocation()
   const token = searchParams.get('token') ?? ''
 
-  const [state, setState] = useState<State>(token ? 'verifying' : 'no-token')
+  const routerState = location.state as { justRegistered?: boolean; email?: string } | null
+  const justRegistered = routerState?.justRegistered === true
+  const registeredEmail = routerState?.email ?? ''
+
+  const [state, setState] = useState<State>(
+    token ? 'verifying' : justRegistered ? 'check-inbox' : 'no-token'
+  )
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   // Update the in-memory user so the banner disappears immediately after verification
@@ -112,6 +119,35 @@ export default function VerifyEmailPage() {
             </div>
           )}
 
+          {/* ── Just registered — check your inbox ───────────────────── */}
+          {state === 'check-inbox' && (
+            <div className="flex flex-col items-center text-center space-y-5">
+              <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center">
+                <Icon name="mark_email_unread" size={28} className="text-primary" />
+              </div>
+              <div className="space-y-2">
+                <h1 className="text-base font-semibold text-on-surface">Revisa tu bandeja de entrada</h1>
+                <p className="text-sm text-on-surface-variant leading-relaxed">
+                  Te hemos enviado un enlace de confirmación a{' '}
+                  {registeredEmail
+                    ? <span className="font-medium text-on-surface">{registeredEmail}</span>
+                    : 'tu email'}.
+                  {' '}Haz clic en él para activar tu cuenta.
+                </p>
+                <p className="text-xs text-on-surface-variant">
+                  ¿No lo ves? Revisa la carpeta de spam.
+                </p>
+              </div>
+              <button
+                onClick={() => navigate('/dashboard', { replace: true })}
+                className="w-full bg-primary hover:brightness-110 text-white font-semibold py-3.5 rounded-full transition-all duration-200 text-sm"
+              >
+                Ir al panel
+              </button>
+              <ResendVerificationInline initialEmail={registeredEmail} />
+            </div>
+          )}
+
           {/* ── No token in URL ───────────────────────────────────────── */}
           {state === 'no-token' && (
             <div className="flex flex-col items-center text-center space-y-5">
@@ -137,8 +173,8 @@ export default function VerifyEmailPage() {
 
 // ── Inline resend form ────────────────────────────────────────────────────────
 
-function ResendVerificationInline() {
-  const [email, setEmail] = useState('')
+function ResendVerificationInline({ initialEmail = '' }: { initialEmail?: string }) {
+  const [email, setEmail] = useState(initialEmail)
   const [sent, setSent] = useState(false)
   const [sending, setSending] = useState(false)
 

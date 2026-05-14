@@ -15,7 +15,11 @@ public static class InfrastructureServiceExtensions
         IConfiguration configuration)
     {
         // ── EF Core / PostgreSQL ──────────────────────────────────────────────
-        services.AddDbContext<FacturasDbContext>(options =>
+        // AddDbContextFactory (Scoped) registers both IDbContextFactory<T> and T itself
+        // as scoped services. Repositories that inject FacturasDbContext directly keep
+        // working; AnalyticsRepository additionally injects the factory to fan-out
+        // independent read queries across separate contexts in parallel.
+        services.AddDbContextFactory<FacturasDbContext>(options =>
         {
             options.UseNpgsql(
                 configuration.GetConnectionString("DefaultConnection"),
@@ -31,7 +35,7 @@ public static class InfrastructureServiceExtensions
             // In development, log all SQL
             if (configuration.GetValue<bool>("Logging:EnableDetailedSql"))
                 options.EnableSensitiveDataLogging().EnableDetailedErrors();
-        });
+        }, ServiceLifetime.Scoped);
 
         // ── Repositories ──────────────────────────────────────────────────────
         services.AddScoped<IInvoiceRepository, InvoiceRepository>();
@@ -44,7 +48,13 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IQuoteRepository, QuoteRepository>();
         services.AddScoped<IProductRepository, ProductRepository>();
         services.AddScoped<IOAuthProviderRepository, OAuthProviderRepository>();
+        services.AddScoped<IAnalyticsRepository, AnalyticsRepository>();
+        services.AddScoped<IGdprExportRepository, GdprExportRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+
+        // ── Feature gating ────────────────────────────────────────────────────
+        // Stateless — singleton is safe and avoids allocation per request.
+        services.AddSingleton<IFeatureGateService, FeatureGateService>();
 
         // ── Domain services ───────────────────────────────────────────────────
         services.AddSingleton<IHashService, HashService>();

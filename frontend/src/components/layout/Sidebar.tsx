@@ -10,11 +10,12 @@ const navItems = [
   { to: '/quotes',         icon: 'request_quote', label: 'Presupuestos' },
   { to: '/counterparties', icon: 'group',         label: 'Clientes' },
   { to: '/products',       icon: 'inventory_2',   label: 'Productos' },
+  { to: '/analytics',      icon: 'insights',      label: 'Analíticas' },
   { to: '/verifactu',      icon: 'verified_user', label: 'VeriFactu' },
 ]
 
 export default function Sidebar() {
-  const { user, logout } = useAuthStore()
+  const { logout } = useAuthStore()
   const navigate = useNavigate()
 
   const handleLogout = async () => {
@@ -82,15 +83,6 @@ export default function Sidebar() {
           )}
         </NavLink>
 
-        <div className="flex items-center gap-2.5 px-2 pt-2">
-          <div className="h-8 w-8 rounded-full bg-primary-fixed flex-shrink-0 flex items-center justify-center text-on-primary-fixed-variant text-xs font-bold">
-            {user?.email?.[0]?.toUpperCase() ?? 'U'}
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-medium text-on-surface truncate leading-none">{user?.tenantName ?? 'Empresa'}</p>
-            <p className="text-[10px] text-on-surface-variant truncate mt-0.5">{user?.email}</p>
-          </div>
-        </div>
         <button
           onClick={handleLogout}
           className="w-full flex items-center gap-2 px-4 py-2 rounded-full text-[13px] font-medium text-slate-500 hover:bg-slate-200 transition-colors"

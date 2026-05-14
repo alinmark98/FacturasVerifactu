@@ -159,6 +159,84 @@ public sealed class Invoice : BaseEntity
         return invoice;
     }
 
+    // ── Draft editing ─────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Replaces the editable fields of a Draft invoice.
+    /// Only callable while Status == Draft; once issued the document is immutable.
+    ///
+    /// IMPORTANT: The caller must pass the NEW set of lines for this invoice.
+    /// EF Core will reconcile deletions/additions via the tracked entity graph.
+    /// Load the invoice with Include(i => i.Lines) before calling this method.
+    /// </summary>
+    public void UpdateDraft(
+        Guid customerId,
+        string seriesCode,
+        InvoiceType invoiceType,
+        DateTimeOffset issueDate,
+        IEnumerable<InvoiceLine> newLines,
+        string currencyCode = "EUR",
+        decimal exchangeRate = 1m,
+        DateTimeOffset? operationDate = null,
+        string? notes = null,
+        string? rectificationReason = null,
+        RectificationMethod? rectificationMethod = null)
+    {
+        if (Status != InvoiceStatus.Draft)
+            throw new DomainException("INVOICE_NOT_EDITABLE",
+                $"Only Draft invoices can be edited. Current status: '{Status}'.");
+        if (customerId == Guid.Empty)
+            throw new DomainException("INVOICE_CUSTOMERID_REQUIRED", "CustomerId is required.");
+
+        var isRectifying = invoiceType is InvoiceType.R1 or InvoiceType.R2
+            or InvoiceType.R3 or InvoiceType.R4 or InvoiceType.R5;
+        if (isRectifying && rectificationMethod is null)
+            throw new DomainException("INVOICE_RECTIFICATION_METHOD_REQUIRED",
+                "Rectifying invoices (R1–R5) must specify the rectification method.");
+        if (!isRectifying && rectificationMethod is not null)
+            throw new DomainException("INVOICE_RECTIFICATION_METHOD_NOT_ALLOWED",
+                "RectificationMethod can only be set on rectifying invoice types (R1–R5).");
+
+        var lineList = newLines.ToList();
+        if (lineList.Count == 0)
+            throw new DomainException("INVOICE_LINES_REQUIRED", "An invoice must have at least one line.");
+
+        CustomerId          = customerId;
+        SeriesCode          = seriesCode.Trim().ToUpperInvariant();
+        InvoiceType         = invoiceType;
+        IssueDate           = issueDate;
+        OperationDate       = operationDate;
+        CurrencyCode        = currencyCode;
+        ExchangeRate        = exchangeRate;
+        Notes               = notes?.Trim();
+        RectificationReason = rectificationReason?.Trim();
+        RectificationMethod = rectificationMethod;
+        RetainUntil         = CalculateRetainUntil(issueDate);
+
+        _lines.Clear();
+        foreach (var line in lineList)
+            _lines.Add(line);
+
+        RecalculateTotals();
+    }
+
+    /// <summary>
+    /// Soft-deletes a Draft invoice. The document is hidden from all workspace views
+    /// but retained in the database for audit trail purposes.
+    ///
+    /// PRE-CONDITION: Status must be Draft — issued documents are immutable by law.
+    /// POST-STATE:    Status = Voided. No invoice number is ever assigned.
+    ///                No VeriFactu record exists (drafts are pre-fiscal).
+    /// </summary>
+    public void MarkAsVoided()
+    {
+        if (Status != InvoiceStatus.Draft)
+            throw new DomainException("INVOICE_VOID_FORBIDDEN",
+                $"Only Draft invoices can be voided. Current status: '{Status}'. " +
+                "To cancel an issued invoice, use the Cancel endpoint (which creates a VeriFactu Anulacion record).");
+        Status = InvoiceStatus.Voided;
+    }
+
     // ── State transitions ─────────────────────────────────────────────────────
     public void MarkAsIssued()
     {

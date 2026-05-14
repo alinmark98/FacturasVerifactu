@@ -84,16 +84,29 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
             .HasColumnName("cert_iv")
             .HasColumnType("bytea");
 
-        // ── Logo ──────────────────────────────────────────────────────────────
-        builder.Property(x => x.LogoBase64)
-            .HasColumnName("logo_base64")
-            .HasColumnType("text");
+        // ── Logo (table-split — see IssuerLogoConfiguration) ─────────────────
+        builder.HasOne(x => x.Logo)
+            .WithOne()
+            .HasForeignKey<IssuerLogo>(x => x.IssuerId)
+            .IsRequired(false);
 
-        // ── VeriFactu ─────────────────────────────────────────────────────────
-        builder.Property(x => x.VeriFactuMandatory)
-            .HasColumnName("verifactu_mandatory")
+        // ── Plan & Compliance ─────────────────────────────────────────────────
+        builder.Property(x => x.Plan)
+            .HasColumnName("subscription_plan")
+            .HasConversion<int>()
             .IsRequired()
-            .HasDefaultValue(true);
+            .HasDefaultValue(Facturas.Domain.Enums.SubscriptionPlan.Growth);
+
+        builder.Property(x => x.ComplianceMode)
+            .HasColumnName("compliance_mode")
+            .HasConversion<int>()
+            .IsRequired()
+            .HasDefaultValue(Facturas.Domain.Enums.ComplianceMode.VeriFactu);
+
+        // ── VeriFactu (derived — kept for EF shadow column compat) ────────────
+        // VeriFactuMandatory is a computed property on the domain entity.
+        // We do NOT map it as a DB column — the source of truth is compliance_mode.
+        builder.Ignore(x => x.VeriFactuMandatory);
 
         // ── State ─────────────────────────────────────────────────────────────
         builder.Property(x => x.IsActive)

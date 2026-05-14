@@ -19,6 +19,11 @@ public sealed class InvoiceRepository : IInvoiceRepository
             .Include(i => i.Issuer)
             .FirstOrDefaultAsync(i => i.Id == id, ct);
 
+    // GetByIdAsync already includes Lines — this alias exists so handlers can
+    // signal intent clearly and so the interface contract is explicit.
+    public Task<Invoice?> GetByIdWithLinesAsync(Guid id, CancellationToken ct = default)
+        => GetByIdAsync(id, ct);
+
     public Task<Invoice?> GetByNumberAsync(Guid issuerId, string invoiceNumber, CancellationToken ct = default)
         => _db.Invoices
             .Include(i => i.Lines)

@@ -3,6 +3,7 @@ using Facturas.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Swashbuckle.AspNetCore.Annotations;
+using System.Security.Claims;
 
 namespace Facturas.API.Controllers;
 
@@ -13,19 +14,46 @@ namespace Facturas.API.Controllers;
 public sealed class AnalyticsController : ControllerBase
 {
     private readonly IAnalyticsRepository _analytics;
+    private readonly IIssuerRepository   _issuers;
+    private readonly IFeatureGateService _featureGate;
 
-    public AnalyticsController(IAnalyticsRepository analytics)
-        => _analytics = analytics;
+    public AnalyticsController(
+        IAnalyticsRepository analytics,
+        IIssuerRepository    issuers,
+        IFeatureGateService  featureGate)
+    {
+        _analytics   = analytics;
+        _issuers     = issuers;
+        _featureGate = featureGate;
+    }
+
+    private async Task<IActionResult?> CheckAnalyticsAccess(CancellationToken ct)
+    {
+        var issuer = await _issuers.GetByIdAsync(GetTenantId(), ct);
+        if (issuer is null) return NotFound();
+        if (!_featureGate.CanAccessAnalytics(issuer.Plan))
+            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                Title  = "Plan insuficiente",
+                Detail = $"Las analíticas requieren el plan Growth o superior. Plan actual: {issuer.Plan}.",
+                Status = 403
+            });
+        return null;
+    }
 
     /// <summary>Revenue breakdown by month or quarter for a given year.</summary>
     [HttpGet("revenue")]
     [SwaggerOperation(Summary = "Revenue analytics (monthly or quarterly)")]
     [ProducesResponseType(typeof(RevenueAnalyticsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     public async Task<IActionResult> Revenue(
         [FromQuery] int    year        = 0,
         [FromQuery] string granularity = "monthly",
         CancellationToken ct           = default)
     {
+        var gate = await CheckAnalyticsAccess(ct);
+        if (gate is not null) return gate;
+
         if (year == 0) year = DateTimeOffset.UtcNow.Year;
         if (granularity != "monthly" && granularity != "quarterly")
             granularity = "monthly";
@@ -45,6 +73,9 @@ public sealed class AnalyticsController : ControllerBase
         [FromQuery] int quarter = 0,
         CancellationToken ct    = default)
     {
+        var gate = await CheckAnalyticsAccess(ct);
+        if (gate is not null) return gate;
+
         var now = DateTimeOffset.UtcNow;
         if (year    == 0) year    = now.Year;
         if (quarter == 0) quarter = (now.Month - 1) / 3 + 1;
@@ -63,6 +94,9 @@ public sealed class AnalyticsController : ControllerBase
         [FromQuery] DateTimeOffset? dateTo   = null,
         CancellationToken ct                 = default)
     {
+        var gate = await CheckAnalyticsAccess(ct);
+        if (gate is not null) return gate;
+
         var now  = DateTimeOffset.UtcNow;
         var from = dateFrom ?? new DateTimeOffset(now.Year, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var to   = dateTo   ?? now;
@@ -81,6 +115,9 @@ public sealed class AnalyticsController : ControllerBase
         [FromQuery] int             topN     = 10,
         CancellationToken ct                 = default)
     {
+        var gate = await CheckAnalyticsAccess(ct);
+        if (gate is not null) return gate;
+
         var now  = DateTimeOffset.UtcNow;
         var from = dateFrom ?? new DateTimeOffset(now.Year, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var to   = dateTo   ?? now;

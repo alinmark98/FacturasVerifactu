@@ -415,6 +415,47 @@ public sealed class IssuersController : ControllerBase
         return NoContent();
     }
 
+    /// <summary>
+    /// Updates the subscription plan for an issuer.
+    /// SuperAdmin-only — plan changes are made by the platform, not self-served.
+    /// </summary>
+    [HttpPut("{id:guid}/plan")]
+    [Authorize(Roles = "SuperAdmin")]
+    [SwaggerOperation(Summary = "Set subscription plan for an issuer (SuperAdmin only)")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SetPlan(
+        Guid id,
+        [FromBody] SetPlanDto dto,
+        CancellationToken ct)
+    {
+        var issuer = await _issuers.GetByIdAsync(id, ct);
+        if (issuer is null) return NotFound();
+
+        issuer.SetPlan(dto.Plan);
+        await _uow.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
+    /// <summary>Updates the compliance mode for an issuer.</summary>
+    [HttpPut("{id:guid}/compliance-mode")]
+    [Authorize(Roles = "SuperAdmin")]
+    [SwaggerOperation(Summary = "Set compliance mode for an issuer (SuperAdmin only)")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SetComplianceMode(
+        Guid id,
+        [FromBody] SetComplianceModeDto dto,
+        CancellationToken ct)
+    {
+        var issuer = await _issuers.GetByIdAsync(id, ct);
+        if (issuer is null) return NotFound();
+
+        issuer.SetComplianceMode(dto.Mode);
+        await _uow.SaveChangesAsync(ct);
+        return NoContent();
+    }
+
     private static IssuerResponseDto MapToDto(Issuer i) => new(
         i.Id, i.TaxId, i.Name, i.TradeName,
         i.Address, i.PostalCode, i.City,
@@ -494,3 +535,7 @@ public record CertificateStatusDto(
     DateTime?       ValidTo,
     bool            HasPrivateKey,
     bool            IsExpired);
+
+public record SetPlanDto(Facturas.Domain.Enums.SubscriptionPlan Plan);
+
+public record SetComplianceModeDto(Facturas.Domain.Enums.ComplianceMode Mode);

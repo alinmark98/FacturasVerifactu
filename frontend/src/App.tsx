@@ -22,6 +22,7 @@ import QuoteListPage from './pages/quotes/QuoteListPage'
 import QuoteCreatePage from './pages/quotes/QuoteCreatePage'
 import QuoteDetailPage from './pages/quotes/QuoteDetailPage'
 import QuoteEditPage from './pages/quotes/QuoteEditPage'
+import QuickInvoicePage from './pages/public/QuickInvoicePage'
 import TermsPage from './pages/legal/TermsPage'
 import PrivacyPage from './pages/legal/PrivacyPage'
 import AdminLayout from './pages/admin/AdminLayout'
@@ -56,6 +57,9 @@ export default function App() {
   return (
     <SessionInitializer>
     <Routes>
+      {/* ── Public (no auth required) ─────────────────────────────── */}
+      <Route path="/crear" element={<QuickInvoicePage />} />
+
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />

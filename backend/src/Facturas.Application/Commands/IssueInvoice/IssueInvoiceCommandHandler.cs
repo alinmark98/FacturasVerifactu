@@ -73,6 +73,12 @@ public sealed class IssueInvoiceCommandHandler
             ?? throw new DomainException("ISSUER_NOT_FOUND",
                 $"Issuer '{invoice.IssuerId}' not found.");
 
+        // ── Plan gate: only Starter+ can issue official invoices ─────────────
+        if (!_featureGate.CanIssueInvoices(issuer.Plan))
+            throw new DomainException("PLAN_UPGRADE_REQUIRED",
+                $"El plan '{issuer.Plan}' no permite emitir facturas oficiales. " +
+                "Activa el plan Starter o superior.");
+
         var customer = await _customers.GetByIdAsync(invoice.CustomerId, ct);
 
         // ── Transaction wrapped in execution strategy ─────────────────────────

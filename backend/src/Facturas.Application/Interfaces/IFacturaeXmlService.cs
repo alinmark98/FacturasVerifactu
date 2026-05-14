@@ -1,4 +1,5 @@
 using System.Security.Cryptography.X509Certificates;
+using Facturas.Application.DTOs;
 using Facturas.Domain.Entities;
 
 namespace Facturas.Application.Interfaces;
@@ -28,6 +29,16 @@ public interface IFacturaeXmlService
         string             facturaeXml,
         X509Certificate2?  certificate,
         CancellationToken  ct = default);
+
+    /// <summary>
+    /// Generates a Facturae 3.2.2 XML document from a guest (stateless) invoice request.
+    /// No database entities required — all data comes from the DTO.
+    /// Used by the Free-tier anonymous invoice generation endpoint.
+    /// </summary>
+    Task<string> GenerateXmlFromGuestAsync(
+        GuestInvoiceRequest             request,
+        IReadOnlyList<GuestComputedLine> computedLines,
+        CancellationToken               ct = default);
 
     /// <summary>Validates an XML string against the Facturae 3.2.2 XSD.</summary>
     Task<(bool IsValid, IReadOnlyList<string> Errors)> ValidateXmlAsync(

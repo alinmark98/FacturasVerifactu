@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Xml;
 using System.Xml.Schema;
+using Facturas.Application.DTOs;
 using Facturas.Application.Interfaces;
 using Facturas.Domain.Entities;
 using Microsoft.Extensions.Logging;
@@ -277,6 +278,307 @@ public sealed class FacturaeXmlService : IFacturaeXmlService
 
         var hasErrors = errors.Any(e => e.StartsWith("[ERROR]") || e.StartsWith("[XML]") || e.StartsWith("[XSD-ERROR]"));
         return Task.FromResult<(bool, IReadOnlyList<string>)>((!hasErrors, errors));
+    }
+
+    // ── Guest XML generation (no DB entities — all data from DTO) ────────────
+
+    public Task<string> GenerateXmlFromGuestAsync(
+        GuestInvoiceRequest request,
+        IReadOnlyList<GuestComputedLine> computedLines,
+        CancellationToken ct = default)
+    {
+        var totalTaxableBase = computedLines.Sum(l => l.TaxableBase);
+        var totalTaxAmount   = computedLines.Sum(l => l.TaxAmount);
+        var totalAmount      = computedLines.Sum(l => l.TotalAmount);
+
+        var doc  = new XmlDocument { PreserveWhitespace = false };
+        var decl = doc.CreateXmlDeclaration("1.0", "UTF-8", null);
+        doc.AppendChild(decl);
+
+        var root = doc.CreateElement("fe", "Facturae", FacturaeNamespace);
+        root.SetAttribute("xmlns:fe", FacturaeNamespace);
+        doc.AppendChild(root);
+
+        root.AppendChild(BuildGuestFileHeader(doc, request, totalAmount));
+        root.AppendChild(BuildGuestParties(doc, request));
+        root.AppendChild(BuildGuestInvoices(doc, request, computedLines, totalTaxableBase, totalTaxAmount, totalAmount));
+
+        var sb = new StringBuilder();
+        using var writer = XmlWriter.Create(sb, new XmlWriterSettings
+        {
+            Indent             = true,
+            Encoding           = Encoding.UTF8,
+            OmitXmlDeclaration = false
+        });
+        doc.WriteTo(writer);
+        writer.Flush();
+
+        return Task.FromResult(sb.ToString());
+    }
+
+    private static XmlElement BuildGuestFileHeader(
+        XmlDocument doc, GuestInvoiceRequest req, decimal totalAmount)
+    {
+        var header = doc.CreateElement("FileHeader");
+        Append(header, "SchemaVersion", SchemaVersion);
+        Append(header, "Modality",          "I");
+        Append(header, "InvoiceIssuerType", "EM");
+
+        var batch = doc.CreateElement("Batch");
+        Append(batch, "BatchIdentifier", $"{req.Issuer.TaxId}/{req.SeriesCode}/{req.InvoiceNumber}");
+        Append(batch, "InvoicesCount", "1");
+
+        var totalInvoicesAmount = doc.CreateElement("TotalInvoicesAmount");
+        Append(totalInvoicesAmount, "TotalAmount", totalAmount.ToString("F2", InvCulture));
+        batch.AppendChild(totalInvoicesAmount);
+
+        var totalOutstanding = doc.CreateElement("TotalOutstandingAmount");
+        Append(totalOutstanding, "TotalAmount", totalAmount.ToString("F2", InvCulture));
+        batch.AppendChild(totalOutstanding);
+
+        var totalExecutable = doc.CreateElement("TotalExecutableAmount");
+        Append(totalExecutable, "TotalAmount", totalAmount.ToString("F2", InvCulture));
+        batch.AppendChild(totalExecutable);
+
+        Append(batch, "InvoiceCurrencyCode", req.CurrencyCode);
+        header.AppendChild(batch);
+
+        return header;
+    }
+
+    private static XmlElement BuildGuestParties(XmlDocument doc, GuestInvoiceRequest req)
+    {
+        var parties = doc.CreateElement("Parties");
+
+        if (string.IsNullOrWhiteSpace(req.Issuer.TaxId))
+            throw new InvalidOperationException(
+                "No se puede generar el XML Facturae: el emisor no tiene NIF.");
+
+        var seller     = doc.CreateElement("SellerParty");
+        var sellerTax  = doc.CreateElement("TaxIdentification");
+        Append(sellerTax, "PersonTypeCode",          InferPersonTypeCode(req.Issuer.TaxId));
+        Append(sellerTax, "ResidenceTypeCode",        "R");
+        Append(sellerTax, "TaxIdentificationNumber",  req.Issuer.TaxId);
+        seller.AppendChild(sellerTax);
+
+        var sellerData = doc.CreateElement("LegalEntity");
+        Append(sellerData, "CorporateName", req.Issuer.Name);
+        var sellerAddr = doc.CreateElement("AddressInSpain");
+        Append(sellerAddr, "Address",    req.Issuer.Address);
+        Append(sellerAddr, "PostCode",   req.Issuer.PostalCode);
+        Append(sellerAddr, "Town",       req.Issuer.City);
+        Append(sellerAddr, "Province",   req.Issuer.ProvinceCode);
+        Append(sellerAddr, "CountryCode", "ESP");
+        sellerData.AppendChild(sellerAddr);
+        seller.AppendChild(sellerData);
+        parties.AppendChild(seller);
+
+        var buyer    = doc.CreateElement("BuyerParty");
+        var buyerTax = doc.CreateElement("TaxIdentification");
+        var isF2     = req.InvoiceType == Domain.Enums.InvoiceType.F2;
+
+        if (string.IsNullOrWhiteSpace(req.Customer.TaxId))
+        {
+            if (!isF2)
+                throw new InvalidOperationException(
+                    "El NIF del receptor es obligatorio para facturas completas (F1). " +
+                    "Usa el tipo F2 para facturas simplificadas sin NIF.");
+
+            Append(buyerTax, "PersonTypeCode",         "F");
+            Append(buyerTax, "ResidenceTypeCode",       "R");
+            Append(buyerTax, "TaxIdentificationNumber", "NO-IDENTIFICADO");
+        }
+        else
+        {
+            Append(buyerTax, "PersonTypeCode",          InferPersonTypeCode(req.Customer.TaxId));
+            Append(buyerTax, "ResidenceTypeCode",        "R");
+            Append(buyerTax, "TaxIdentificationNumber",  req.Customer.TaxId);
+        }
+
+        buyer.AppendChild(buyerTax);
+        var buyerData = doc.CreateElement("LegalEntity");
+        Append(buyerData, "CorporateName", req.Customer.Name.Length > 0 ? req.Customer.Name : "Consumidor Final");
+        buyer.AppendChild(buyerData);
+        parties.AppendChild(buyer);
+
+        return parties;
+    }
+
+    private static XmlElement BuildGuestInvoices(
+        XmlDocument doc, GuestInvoiceRequest req,
+        IReadOnlyList<GuestComputedLine> lines,
+        decimal totalTaxableBase, decimal totalTaxAmount, decimal totalAmount)
+    {
+        var invoicesEl = doc.CreateElement("Invoices");
+        var inv        = doc.CreateElement("Invoice");
+
+        var invHeader = doc.CreateElement("InvoiceHeader");
+        Append(invHeader, "InvoiceNumber",      req.InvoiceNumber);
+        Append(invHeader, "InvoiceSeriesCode",  req.SeriesCode);
+        Append(invHeader, "InvoiceDocumentType","FC");
+        Append(invHeader, "InvoiceClass",       "OO");
+        inv.AppendChild(invHeader);
+
+        var issueData = doc.CreateElement("InvoiceIssueData");
+        Append(issueData, "IssueDate",          req.IssueDate.ToString("yyyy-MM-dd"));
+        Append(issueData, "InvoiceCurrencyCode", req.CurrencyCode);
+        Append(issueData, "TaxCurrencyCode",    "EUR");
+        Append(issueData, "Language",           "es");
+        inv.AppendChild(issueData);
+
+        // Tax outputs grouped by TaxType + TaxRate
+        var taxOutputs = doc.CreateElement("TaxesOutputs");
+        foreach (var g in lines.GroupBy(l => new { l.TaxType, l.TaxRate }))
+        {
+            var tax = doc.CreateElement("Tax");
+            Append(tax, "TaxTypeCode", MapTaxType(g.Key.TaxType));
+            Append(tax, "TaxRate",     g.Key.TaxRate.ToString("F2", InvCulture));
+
+            var taxBase = doc.CreateElement("TaxableBase");
+            Append(taxBase, "TotalAmount", g.Sum(l => l.TaxableBase).ToString("F2", InvCulture));
+            tax.AppendChild(taxBase);
+
+            var taxAmt = doc.CreateElement("TaxAmount");
+            Append(taxAmt, "TotalAmount", g.Sum(l => l.TaxAmount).ToString("F2", InvCulture));
+            tax.AppendChild(taxAmt);
+
+            taxOutputs.AppendChild(tax);
+        }
+        inv.AppendChild(taxOutputs);
+
+        // IRPF (withheld taxes)
+        var totalWithholding = lines.Sum(l => l.WithholdingAmount);
+        if (totalWithholding > 0)
+        {
+            var taxesWithheld = doc.CreateElement("TaxesWithheld");
+            foreach (var wg in lines.Where(l => l.WithholdingRate > 0).GroupBy(l => l.WithholdingRate))
+            {
+                var wTax = doc.CreateElement("Tax");
+                Append(wTax, "TaxTypeCode", "04");
+                Append(wTax, "TaxRate",     wg.Key.ToString("F2", InvCulture));
+
+                var wBase = doc.CreateElement("TaxableBase");
+                Append(wBase, "TotalAmount", wg.Sum(l => l.TaxableBase).ToString("F2", InvCulture));
+                wTax.AppendChild(wBase);
+
+                var wAmt = doc.CreateElement("TaxAmount");
+                Append(wAmt, "TotalAmount", wg.Sum(l => l.WithholdingAmount).ToString("F2", InvCulture));
+                wTax.AppendChild(wAmt);
+
+                taxesWithheld.AppendChild(wTax);
+            }
+            inv.AppendChild(taxesWithheld);
+        }
+
+        // Totals
+        var totals = doc.CreateElement("InvoiceTotals");
+        var grossSum = lines.Sum(l => l.GrossAmount);
+        var discountSum = lines.Sum(l => l.DiscountAmount);
+        Append(totals, "TotalGrossAmount",            grossSum.ToString("F2", InvCulture));
+        Append(totals, "TotalGeneralDiscounts",        discountSum.ToString("F2", InvCulture));
+        Append(totals, "TotalGrossAmountBeforeTaxes",  totalTaxableBase.ToString("F2", InvCulture));
+        Append(totals, "TotalTaxOutputs",              totalTaxAmount.ToString("F2", InvCulture));
+        Append(totals, "TotalTaxesWithheld",           totalWithholding.ToString("F2", InvCulture));
+        Append(totals, "InvoiceTotal",                 totalAmount.ToString("F2", InvCulture));
+        Append(totals, "TotalOutstandingAmount",        totalAmount.ToString("F2", InvCulture));
+        Append(totals, "TotalExecutableAmount",         totalAmount.ToString("F2", InvCulture));
+        inv.AppendChild(totals);
+
+        // Line items
+        var items = doc.CreateElement("Items");
+        foreach (var line in lines.OrderBy(l => l.LineNumber))
+        {
+            var item = doc.CreateElement("InvoiceLine");
+            Append(item, "ItemDescription",     line.Description);
+            Append(item, "Quantity",            line.Quantity.ToString("F4", InvCulture));
+            Append(item, "UnitPriceWithoutTax", line.UnitPriceWithoutTax.ToString("F4", InvCulture));
+            Append(item, "TotalCost",           line.GrossAmount.ToString("F2", InvCulture));
+
+            if (line.DiscountAmount > 0)
+            {
+                var discounts = doc.CreateElement("DiscountsAndRebates");
+                var discount  = doc.CreateElement("Discount");
+                Append(discount, "DiscountRate",   line.DiscountRate.ToString("F4", InvCulture));
+                Append(discount, "DiscountAmount", line.DiscountAmount.ToString("F2", InvCulture));
+                discounts.AppendChild(discount);
+                item.AppendChild(discounts);
+            }
+
+            Append(item, "GrossAmount", line.TaxableBase.ToString("F2", InvCulture));
+
+            var lineTaxes  = doc.CreateElement("TaxesOutputs");
+            var lineTax    = doc.CreateElement("Tax");
+            Append(lineTax, "TaxTypeCode", MapTaxType(line.TaxType));
+            Append(lineTax, "TaxRate",     line.TaxRate.ToString("F2", InvCulture));
+
+            var lineTaxBase = doc.CreateElement("TaxableBase");
+            Append(lineTaxBase, "TotalAmount", line.TaxableBase.ToString("F2", InvCulture));
+            lineTax.AppendChild(lineTaxBase);
+
+            var lineTaxAmt = doc.CreateElement("TaxAmount");
+            Append(lineTaxAmt, "TotalAmount", line.TaxAmount.ToString("F2", InvCulture));
+            lineTax.AppendChild(lineTaxAmt);
+
+            lineTaxes.AppendChild(lineTax);
+            item.AppendChild(lineTaxes);
+
+            if (line.WithholdingRate > 0)
+            {
+                var lineWithheld = doc.CreateElement("TaxesWithheld");
+                var lineWTax     = doc.CreateElement("Tax");
+                Append(lineWTax, "TaxTypeCode", "04");
+                Append(lineWTax, "TaxRate",     line.WithholdingRate.ToString("F2", InvCulture));
+
+                var lineWBase = doc.CreateElement("TaxableBase");
+                Append(lineWBase, "TotalAmount", line.TaxableBase.ToString("F2", InvCulture));
+                lineWTax.AppendChild(lineWBase);
+
+                var lineWAmt = doc.CreateElement("TaxAmount");
+                Append(lineWAmt, "TotalAmount", line.WithholdingAmount.ToString("F2", InvCulture));
+                lineWTax.AppendChild(lineWAmt);
+
+                lineWithheld.AppendChild(lineWTax);
+                item.AppendChild(lineWithheld);
+            }
+
+            items.AppendChild(item);
+        }
+        inv.AppendChild(items);
+
+        // Payment settlement
+        var settlement   = doc.CreateElement("SettlementDetails");
+        var installments = doc.CreateElement("InstallmentsDueDates");
+        var installment  = doc.CreateElement("Installment");
+        Append(installment, "InstallmentDueDate", req.IssueDate.ToString("yyyy-MM-dd", InvCulture));
+        Append(installment, "InstallmentAmount",  totalAmount.ToString("F2", InvCulture));
+        Append(installment, "PaymentMeans",       "04");
+
+        if (!string.IsNullOrWhiteSpace(req.Issuer.Iban))
+        {
+            var account = doc.CreateElement("AccountToBeCredited");
+            Append(account, "IBAN", req.Issuer.Iban.Replace(" ", "").ToUpperInvariant());
+            installment.AppendChild(account);
+        }
+
+        installments.AppendChild(installment);
+        settlement.AppendChild(installments);
+        inv.AppendChild(settlement);
+
+        // RGPD clause + disclaimer
+        var additionalData = doc.CreateElement("AdditionalData");
+        var invoiceInfo    = doc.CreateElement("InvoiceAdditionalInformation");
+        invoiceInfo.InnerText =
+            $"Sus datos personales han sido recabados para la gestión de la relación comercial. " +
+            $"Responsable: {req.Issuer.Name}, NIF {req.Issuer.TaxId}. " +
+            "Conservación: 6 años (CCom Art. 30). " +
+            "AVISO: Este documento ha sido generado mediante la plataforma facturas.app y NO ha sido " +
+            "registrado en el sistema VeriFactu de la AEAT (RD 1007/2023). " +
+            "Para facturación oficial con trazabilidad fiscal activa el Plan Compliance.";
+        additionalData.AppendChild(invoiceInfo);
+        inv.AppendChild(additionalData);
+
+        invoicesEl.AppendChild(inv);
+        return invoicesEl;
     }
 
     // ── XML builders ──────────────────────────────────────────────────────────

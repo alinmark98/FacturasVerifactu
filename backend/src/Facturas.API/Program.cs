@@ -272,6 +272,23 @@ try
                 });
         });
 
+        // Guest (unauthenticated) invoice generation: 10 req/hour per IP in prod
+        // Prevents abuse of the free PDF/XML generation endpoint.
+        options.AddPolicy("guest", httpContext =>
+        {
+            var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            return RateLimitPartition.GetFixedWindowLimiter($"guest:{ip}", _ =>
+                new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit          = builder.Environment.IsDevelopment() ? 1000 : 10,
+                    Window               = builder.Environment.IsDevelopment()
+                                            ? TimeSpan.FromMinutes(1)
+                                            : TimeSpan.FromHours(1),
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    QueueLimit           = 0
+                });
+        });
+
         // Admin endpoints: max 30 req/min POR USUARIO
         options.AddPolicy("admin", httpContext =>
         {

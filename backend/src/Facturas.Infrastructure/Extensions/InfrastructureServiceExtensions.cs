@@ -52,6 +52,10 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IGdprExportRepository, GdprExportRepository>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
+        // ── Guest document generation (stateless, no DB) ──────────────────────
+        services.AddScoped<IPdfService, PdfService>();
+        services.AddScoped<IGuestDocumentService, GuestDocumentService>();
+
         // ── Feature gating ────────────────────────────────────────────────────
         // Stateless — singleton is safe and avoids allocation per request.
         services.AddSingleton<IFeatureGateService, FeatureGateService>();

@@ -1,29 +1,38 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { ShieldCheck, Hash, CheckCircle2, AlertTriangle } from 'lucide-react'
+import { ShieldCheck, Hash, CheckCircle2, AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
-import { useVeriFactuLedger } from '../../hooks/useInvoices'
+import { useVeriFactuLedger, LEDGER_PAGE_SIZE } from '../../hooks/useInvoices'
 import { formatDate, formatHash, formatEuro } from '../../utils/formatters'
 
 export default function VeriFactuLedgerPage() {
-  const { data: entries = [], isLoading } = useVeriFactuLedger()
-  const [verifying, setVerifying]         = useState(false)
-  const [chainValid, setChainValid]       = useState<boolean | null>(null)
+  const [page, setPage]           = useState(1)
+  const [verifying, setVerifying] = useState(false)
+  const [chainValid, setChainValid] = useState<boolean | null>(null)
 
-  // Client-side chain integrity check
+  const { data: entries = [], isLoading, isFetching } = useVeriFactuLedger(page)
+
+  const hasNextPage = entries.length === LEDGER_PAGE_SIZE
+  const hasPrevPage = page > 1
+
+  // Client-side chain integrity check for the current page
   const verifyChain = async () => {
     if (!entries.length) return
     setVerifying(true)
-    await new Promise((r) => setTimeout(r, 700))
-    // Verify that every entry has a hash and that SequenceNumbers are consecutive
-    const sorted  = [...entries].sort((a, b) => a.sequenceNumber - b.sequenceNumber)
-    const valid   = sorted.every((e, i) => {
+    await new Promise((r) => setTimeout(r, 500))
+    const sorted = [...entries].sort((a, b) => a.sequenceNumber - b.sequenceNumber)
+    const valid  = sorted.every((e, i) => {
       if (!e.contentHash) return false
       if (i > 0 && e.previousHash !== sorted[i - 1].contentHash) return false
       return true
     })
     setChainValid(valid)
     setVerifying(false)
+  }
+
+  const goToPage = (n: number) => {
+    setPage(n)
+    setChainValid(null)
   }
 
   return (
@@ -34,13 +43,13 @@ export default function VeriFactuLedgerPage() {
           <h1 className="text-2xl font-semibold text-gray-900">Registro VeriFactu</h1>
           <p className="text-gray-500 text-sm mt-0.5">
             Cadena de hash inmutable conforme al RD 1007/2023.
-            {entries.length > 0 && ` ${entries.length} registro${entries.length !== 1 ? 's' : ''}.`}
+            {entries.length > 0 && ` ${entries.length} registro${entries.length !== 1 ? 's' : ''} en esta página.`}
           </p>
         </div>
 
         <button
           onClick={verifyChain}
-          disabled={verifying || !entries.length}
+          disabled={verifying || !entries.length || isFetching}
           className="flex items-center gap-2 h-9 px-4 rounded-lg border border-gray-200 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-all disabled:opacity-50"
         >
           {verifying ? (
@@ -69,7 +78,7 @@ export default function VeriFactuLedgerPage() {
               <div>
                 <p className="text-sm font-semibold text-emerald-900">Cadena íntegra</p>
                 <p className="text-xs text-emerald-700 mt-0.5">
-                  Todos los registros verificados. La cadena de hash es válida.
+                  Todos los registros de esta página verificados. La cadena de hash es válida.
                 </p>
               </div>
             </>
@@ -79,7 +88,7 @@ export default function VeriFactuLedgerPage() {
               <div>
                 <p className="text-sm font-semibold text-red-900">Error de integridad</p>
                 <p className="text-xs text-red-700 mt-0.5">
-                  Se han detectado inconsistencias. Contacta con soporte.
+                  Se han detectado inconsistencias en esta página. Contacta con soporte.
                 </p>
               </div>
             </>
@@ -104,13 +113,13 @@ export default function VeriFactuLedgerPage() {
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-50">
+            <tbody className={`divide-y divide-gray-50 transition-opacity ${isFetching ? 'opacity-60' : ''}`}>
               {entries.map((entry, i) => (
                 <motion.tr
                   key={entry.recordId}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
-                  transition={{ delay: i * 0.02 }}
+                  transition={{ delay: i * 0.015 }}
                   className="hover:bg-gray-50/80 transition-colors"
                 >
                   <td className="px-5 py-3.5">
@@ -144,12 +153,35 @@ export default function VeriFactuLedgerPage() {
             </tbody>
           </table>
 
-          {!entries.length && (
+          {!entries.length && !isFetching && (
             <div className="text-center py-16">
               <ShieldCheck className="h-10 w-10 text-gray-200 mx-auto mb-3" />
               <p className="text-sm text-gray-500">
                 No hay registros aún. El libro VeriFactu se poblará cuando emitas tu primera factura.
               </p>
+            </div>
+          )}
+
+          {/* Pagination controls */}
+          {(hasPrevPage || hasNextPage) && (
+            <div className="flex items-center justify-between px-5 py-3 border-t border-gray-100">
+              <button
+                onClick={() => goToPage(page - 1)}
+                disabled={!hasPrevPage || isFetching}
+                className="flex items-center gap-1 h-8 px-3 rounded-lg text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                Anterior
+              </button>
+              <span className="text-xs text-gray-400">Página {page}</span>
+              <button
+                onClick={() => goToPage(page + 1)}
+                disabled={!hasNextPage || isFetching}
+                className="flex items-center gap-1 h-8 px-3 rounded-lg text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                Siguiente
+                <ChevronRight className="h-4 w-4" />
+              </button>
             </div>
           )}
         </div>

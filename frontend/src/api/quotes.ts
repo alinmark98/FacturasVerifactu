@@ -72,6 +72,14 @@ export const quotesApi = {
   delete: async (id: string): Promise<void> => {
     await apiClient.delete(`/quotes/${id}`)
   },
+
+  convertToInvoice: async (id: string, seriesCode = 'F'): Promise<{ id: string }> => {
+    const { data } = await apiClient.post(`/quotes/${id}/convert-to-invoice`, {
+      seriesCode,
+      invoiceType: 'F1',
+    })
+    return data
+  },
 }
 
 export const issuerApi = {

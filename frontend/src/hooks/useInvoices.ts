@@ -78,11 +78,14 @@ export function useCancelInvoice() {
   })
 }
 
-export function useVeriFactuLedger() {
+export const LEDGER_PAGE_SIZE = 50
+
+export function useVeriFactuLedger(page = 1) {
   const issuerId = useAuthStore((s) => s.user?.tenantId ?? '')
   return useQuery({
-    queryKey: QUERY_KEYS.ledger(issuerId),
-    queryFn:  () => invoicesApi.getLedger({ issuerId }),
+    queryKey: [...QUERY_KEYS.ledger(issuerId), page],
+    queryFn:  () => invoicesApi.getLedger({ issuerId, page, pageSize: LEDGER_PAGE_SIZE }),
     enabled:  !!issuerId,
+    placeholderData: (prev) => prev,
   })
 }

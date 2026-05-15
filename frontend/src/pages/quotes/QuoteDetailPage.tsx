@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { motion } from 'framer-motion'
-import { FileDown, FileSpreadsheet, Pencil } from 'lucide-react'
+import { FileDown, FileSpreadsheet, Pencil, FileText } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import { quotesApi } from '../../api/quotes'
@@ -86,16 +86,21 @@ export default function QuoteDetailPage() {
     queryClient.invalidateQueries({ queryKey: ['quotes'] })
   }
 
-  const sendMutation   = useMutation({ mutationFn: () => quotesApi.send(id!), onSuccess: invalidate })
-  const acceptMutation = useMutation({ mutationFn: () => quotesApi.accept(id!), onSuccess: invalidate })
-  const rejectMutation = useMutation({ mutationFn: () => quotesApi.reject(id!), onSuccess: invalidate })
-  const cancelMutation = useMutation({
+  const sendMutation      = useMutation({ mutationFn: () => quotesApi.send(id!), onSuccess: invalidate })
+  const acceptMutation    = useMutation({ mutationFn: () => quotesApi.accept(id!), onSuccess: invalidate })
+  const rejectMutation    = useMutation({ mutationFn: () => quotesApi.reject(id!), onSuccess: invalidate })
+  const cancelMutation    = useMutation({
     mutationFn: () => quotesApi.cancel(id!),
     onSuccess: () => { invalidate(); navigate('/quotes') },
   })
-  const deleteMutation = useMutation({
+  const deleteMutation    = useMutation({
     mutationFn: () => quotesApi.delete(id!),
     onSuccess: () => navigate('/quotes'),
+  })
+  const convertMutation   = useMutation({
+    mutationFn: () => quotesApi.convertToInvoice(id!),
+    onSuccess: (invoice) => navigate(`/invoices/${invoice.id}`),
+    onError: () => setActionError('Error al convertir el presupuesto. Inténtalo de nuevo.'),
   })
 
   const handleAction = async (action: () => Promise<unknown>, label: string) => {
@@ -206,6 +211,18 @@ export default function QuoteDetailPage() {
               </button>
             </>
           )}
+          {/* Convert to invoice — only for Accepted quotes */}
+          {quote.status === 'Accepted' && (
+            <button
+              onClick={() => handleAction(() => convertMutation.mutateAsync(), 'convertir a factura')}
+              disabled={convertMutation.isPending}
+              className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+            >
+              <FileText className="h-4 w-4" />
+              {convertMutation.isPending ? 'Convirtiendo…' : 'Convertir a factura'}
+            </button>
+          )}
+
           {quote.status !== 'Cancelled' && quote.status !== 'Rejected' && (
             <button
               onClick={() => setConfirmCancel(true)}

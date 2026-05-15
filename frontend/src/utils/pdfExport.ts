@@ -653,3 +653,83 @@ export async function buildQuotePdfBlob(quote: QuoteDetail, issuerId: string): P
 
   return doc.output('blob') as Blob
 }
+
+// ── Guest invoice PDF (identical design to VeriFactu) ─────────────────────────
+
+export interface GuestPdfData {
+  issuerName:       string
+  issuerTaxId:      string
+  issuerTradeName?: string
+  issuerAddress:    string
+  issuerPostalCode: string
+  issuerCity:       string
+  issuerEmail?:     string
+  issuerIban?:      string
+  invoiceType:      'F1' | 'F2'
+  seriesCode:       string
+  invoiceNumber:    string
+  issueDate:        string
+  customerName:     string
+  customerTaxId?:   string
+  customerAddress?: string
+  notes?:           string
+  lines: Array<{
+    description:  string
+    quantity:     number
+    unitPrice:    number
+    taxRate:      number
+    discountRate: number
+    taxable:      number
+    tax:          number
+    total:        number
+  }>
+  logoBase64?: string | null
+}
+
+export async function buildGuestInvoicePdfBlob(data: GuestPdfData): Promise<Blob> {
+  const totalTaxableBase = data.lines.reduce((s, l) => s + l.taxable, 0)
+  const totalTaxAmount   = data.lines.reduce((s, l) => s + l.tax, 0)
+  const totalAmount      = data.lines.reduce((s, l) => s + l.total, 0)
+
+  const profile: IssuerProfile = {
+    id:           '',
+    taxId:        data.issuerTaxId,
+    name:         data.issuerName,
+    tradeName:    data.issuerTradeName || undefined,
+    address:      data.issuerAddress,
+    postalCode:   data.issuerPostalCode,
+    city:         data.issuerCity,
+    provinceCode: '',
+    countryCode:  'ES',
+    email:        data.issuerEmail ?? '',
+    iban:         data.issuerIban || undefined,
+  }
+
+  const doc = await buildPdfAsync({
+    title:           data.invoiceType === 'F2' ? 'FACTURA SIMPLIFICADA' : 'FACTURA',
+    typeDesc:        data.invoiceType === 'F2' ? 'Factura simplificada' : 'Factura ordinaria',
+    typeCode:        data.invoiceType,
+    fullNumber:      `${data.seriesCode}-${data.invoiceNumber}`,
+    issueDate:       data.issueDate,
+    customerName:    data.customerName || '—',
+    customerTaxId:   data.customerTaxId || '—',
+    customerAddress: data.customerAddress || undefined,
+    lines:           data.lines.map(l => ({
+      description:         l.description,
+      quantity:            l.quantity,
+      unitPriceWithoutTax: l.unitPrice,
+      discountRate:        l.discountRate,
+      taxableBase:         l.taxable,
+      taxRate:             l.taxRate,
+      totalAmount:         l.total,
+    })),
+    totalTaxableBase,
+    totalTaxAmount,
+    totalAmount,
+    notes:         data.notes || null,
+    issuerProfile: profile,
+    logoData:      data.logoBase64 || null,
+  })
+
+  return doc.output('blob') as Blob
+}

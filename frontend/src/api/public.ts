@@ -45,15 +45,21 @@ export interface GuestInvoiceRequest {
 }
 
 export interface GuestDocumentResult {
-  pdfBase64: string
   xml: string
   fileName: string
+}
+
+export class ApiValidationError extends Error {
+  constructor(public readonly errors: string[]) {
+    super('Validation failed')
+    this.name = 'ApiValidationError'
+  }
 }
 
 export async function generateGuestInvoice(
   request: GuestInvoiceRequest
 ): Promise<GuestDocumentResult> {
-  const res = await fetch(`${API}/api/v1/public/invoice/generate`, {
+  const res = await fetch(`${API}/public/invoice/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
@@ -61,8 +67,10 @@ export async function generateGuestInvoice(
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    const msg = body?.errors?.join(', ') ?? body?.title ?? `Error ${res.status}`
-    throw new Error(msg)
+    if (res.status === 400 && Array.isArray(body?.errors)) {
+      throw new ApiValidationError(body.errors)
+    }
+    throw new Error(body?.title ?? `Error ${res.status}`)
   }
 
   return res.json()

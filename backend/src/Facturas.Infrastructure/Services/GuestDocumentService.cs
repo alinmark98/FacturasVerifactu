@@ -6,12 +6,10 @@ namespace Facturas.Infrastructure.Services;
 public sealed class GuestDocumentService : IGuestDocumentService
 {
     private readonly IFacturaeXmlService _xml;
-    private readonly IPdfService         _pdf;
 
-    public GuestDocumentService(IFacturaeXmlService xml, IPdfService pdf)
+    public GuestDocumentService(IFacturaeXmlService xml)
     {
         _xml = xml;
-        _pdf = pdf;
     }
 
     public async Task<GuestDocumentResult> GenerateAsync(
@@ -22,17 +20,10 @@ public sealed class GuestDocumentService : IGuestDocumentService
             .Select((l, i) => GuestComputedLine.From(l, i))
             .ToList();
 
-        // Generate PDF and XML in parallel (both are CPU-bound / synchronous internally)
-        var pdfTask = _pdf.GenerateInvoicePdfAsync(request, computedLines, ct);
-        var xmlTask = _xml.GenerateXmlFromGuestAsync(request, computedLines, ct);
+        var xml      = await _xml.GenerateXmlFromGuestAsync(request, computedLines, ct);
+        var fileName = SanitizeFileName($"{request.SeriesCode}-{request.InvoiceNumber}");
 
-        await Task.WhenAll(pdfTask, xmlTask);
-
-        var pdfBase64 = Convert.ToBase64String(await pdfTask);
-        var xml       = await xmlTask;
-        var fileName  = SanitizeFileName($"{request.SeriesCode}-{request.InvoiceNumber}");
-
-        return new GuestDocumentResult(pdfBase64, xml, fileName);
+        return new GuestDocumentResult(xml, fileName);
     }
 
     private static string SanitizeFileName(string name)

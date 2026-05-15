@@ -112,9 +112,10 @@ public sealed class PublicController : ControllerBase
             }
         }
 
-        // Logo size guard (base64 of 1MB ≈ 1.37MB base64 string)
-        if (!string.IsNullOrWhiteSpace(req.LogoBase64) && req.LogoBase64.Length > 1_500_000)
-            errors.Add("El logo no puede superar 1 MB.");
+        // Logo size guard — frontend compresses to JPEG ~800px before sending,
+        // so a 50MB original becomes well under 200KB. Cap at 5MB post-compression (base64 ≈ ×1.37).
+        if (!string.IsNullOrWhiteSpace(req.LogoBase64) && req.LogoBase64.Length > 7_000_000)
+            errors.Add("El logo no puede superar 5 MB tras la compresión.");
 
         return errors;
     }

@@ -64,51 +64,54 @@ internal sealed class InvoicePdfDocument : IDocument
 
     private void ComposeHeader(IContainer c)
     {
-        c.PaddingBottom(12).Row(row =>
+        c.Column(col =>
         {
-            // Left: logo or company name large
-            row.RelativeItem(3).Column(col =>
+            col.Item().PaddingBottom(12).Row(row =>
             {
-                if (_logoBytes is not null)
+                // Left: logo or company name large
+                row.RelativeItem(3).Column(inner =>
                 {
-                    col.Item().MaxHeight(60).MaxWidth(160).Image(_logoBytes).FitArea();
-                }
-                else
-                {
-                    col.Item()
-                       .Text(_req.Issuer.TradeName ?? _req.Issuer.Name)
-                       .Bold().FontSize(16).FontColor(Primary);
-                }
-                col.Item().PaddingTop(4).Text(_req.Issuer.Name).FontSize(8).FontColor(TextMuted);
-            });
-
-            // Right: "FACTURA" + number/date
-            row.RelativeItem(2).Column(col =>
-            {
-                col.Item().AlignRight()
-                   .Text("FACTURA")
-                   .Bold().FontSize(22).FontColor(Primary);
-
-                col.Item().AlignRight().PaddingTop(4).Table(t =>
-                {
-                    t.ColumnsDefinition(c2 => { c2.RelativeColumn(); c2.RelativeColumn(); });
-
-                    void MetaRow(string label, string value)
+                    if (_logoBytes is not null)
                     {
-                        t.Cell().AlignRight().Text(label).FontSize(8).FontColor(TextMuted);
-                        t.Cell().AlignRight().Text(value).Bold().FontSize(9);
+                        inner.Item().MaxHeight(60).MaxWidth(160).Image(_logoBytes).FitArea();
                     }
+                    else
+                    {
+                        inner.Item()
+                             .Text(_req.Issuer.TradeName ?? _req.Issuer.Name)
+                             .Bold().FontSize(16).FontColor(Primary);
+                    }
+                    inner.Item().PaddingTop(4).Text(_req.Issuer.Name).FontSize(8).FontColor(TextMuted);
+                });
 
-                    MetaRow("Nº",     $"{_req.SeriesCode}-{_req.InvoiceNumber}");
-                    MetaRow("Fecha",  _req.IssueDate.ToString("dd/MM/yyyy"));
-                    if (!string.IsNullOrWhiteSpace(_req.Issuer.Iban))
-                        MetaRow("IBAN", FormatIban(_req.Issuer.Iban));
+                // Right: "FACTURA" + number/date
+                row.RelativeItem(2).Column(inner =>
+                {
+                    inner.Item().AlignRight()
+                         .Text("FACTURA")
+                         .Bold().FontSize(22).FontColor(Primary);
+
+                    inner.Item().AlignRight().PaddingTop(4).Table(t =>
+                    {
+                        t.ColumnsDefinition(c2 => { c2.RelativeColumn(); c2.RelativeColumn(); });
+
+                        void MetaRow(string label, string value)
+                        {
+                            t.Cell().AlignRight().Text(label).FontSize(8).FontColor(TextMuted);
+                            t.Cell().AlignRight().Text(value).Bold().FontSize(9);
+                        }
+
+                        MetaRow("Nº",    $"{_req.SeriesCode}-{_req.InvoiceNumber}");
+                        MetaRow("Fecha", _req.IssueDate.ToString("dd/MM/yyyy"));
+                        if (!string.IsNullOrWhiteSpace(_req.Issuer.Iban))
+                            MetaRow("IBAN", FormatIban(_req.Issuer.Iban));
+                    });
                 });
             });
-        });
 
-        // Divider
-        c.Height(1).Background(Primary);
+            // Divider
+            col.Item().Height(1).Background(Primary);
+        });
     }
 
     // ── Content ────────────────────────────────────────────────────────────────
@@ -268,9 +271,9 @@ internal sealed class InvoicePdfDocument : IDocument
                     {
                         r.RelativeItem().PaddingLeft(8).PaddingVertical(4)
                          .Text(label).FontSize(9).FontColor(bold ? TextMain : TextMuted)
-                         .Bold(bold);
+                         .BoldIf(bold);
                         r.ConstantItem(90).AlignRight().PaddingRight(8).PaddingVertical(4)
-                         .Text(value).FontSize(9).Bold(bold);
+                         .Text(value).FontSize(9).BoldIf(bold);
                     });
                 }
 
@@ -344,6 +347,6 @@ internal sealed class InvoicePdfDocument : IDocument
 
 internal static class TextStyleExtensions
 {
-    public static TextSpanDescriptor Bold(this TextSpanDescriptor t, bool bold = true)
+    public static TextSpanDescriptor BoldIf(this TextSpanDescriptor t, bool bold)
         => bold ? t.Bold() : t;
 }

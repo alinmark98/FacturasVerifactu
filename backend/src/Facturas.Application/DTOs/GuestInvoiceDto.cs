@@ -51,7 +51,6 @@ public record GuestInvoiceRequest(
 );
 
 public record GuestDocumentResult(
-    string PdfBase64,
     string Xml,
     string FileName
 );

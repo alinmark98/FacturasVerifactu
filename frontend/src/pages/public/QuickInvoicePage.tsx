@@ -1,11 +1,15 @@
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { Link } from 'react-router-dom'
+import { motion, AnimatePresence } from 'framer-motion'
+import { Trash2, Download, FileDown, FilePlus } from 'lucide-react'
+import { Input } from '../../components/ui/Input'
 import {
   generateGuestInvoice,
-  downloadPdf,
   downloadXml,
+  ApiValidationError,
   type GuestInvoiceRequest,
 } from '../../api/public'
+import { buildGuestInvoicePdfBlob } from '../../utils/pdfExport'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -20,7 +24,6 @@ interface LineInput {
 }
 
 interface FormData {
-  // Emisor
   issuerName: string
   issuerTaxId: string
   issuerTradeName: string
@@ -30,17 +33,23 @@ interface FormData {
   issuerProvinceCode: string
   issuerIban: string
   issuerEmail: string
-  // Factura
   invoiceNumber: string
   seriesCode: string
   issueDate: string
   invoiceType: 'F1' | 'F2'
-  // Receptor
   customerName: string
   customerTaxId: string
   customerAddress: string
-  // Extras
   notes: string
+}
+
+type FieldErrors = Partial<Record<keyof FormData, string>>
+
+interface Result {
+  xml: string
+  fileName: string
+  pdfBlob: Blob
+  pdfUrl: string
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -58,24 +67,22 @@ const newLine = (): LineInput => ({
 const today = () => new Date().toISOString().slice(0, 10)
 
 function computeLine(l: LineInput) {
-  const qty        = parseFloat(l.quantity)      || 0
-  const unitPrice  = parseFloat(l.unitPrice)     || 0
-  const taxRate    = parseFloat(l.taxRate)        || 0
-  const discRate   = parseFloat(l.discountRate)  || 0
-  const withhRate  = parseFloat(l.withholdingRate) || 0
-  const gross      = qty * unitPrice
-  const discount   = Math.round(gross * discRate / 100 * 100) / 100
-  const taxable    = gross - discount
-  const tax        = Math.round(taxable * taxRate / 100 * 100) / 100
+  const qty         = parseFloat(l.quantity)        || 0
+  const unitPrice   = parseFloat(l.unitPrice)       || 0
+  const taxRate     = parseFloat(l.taxRate)          || 0
+  const discRate    = parseFloat(l.discountRate)    || 0
+  const withhRate   = parseFloat(l.withholdingRate) || 0
+  const gross       = qty * unitPrice
+  const discount    = Math.round(gross * discRate / 100 * 100) / 100
+  const taxable     = gross - discount
+  const tax         = Math.round(taxable * taxRate / 100 * 100) / 100
   const withholding = Math.round(taxable * withhRate / 100 * 100) / 100
-  const total      = taxable + tax - withholding
+  const total       = taxable + tax - withholding
   return { gross, discount, taxable, tax, withholding, total }
 }
 
 const fmt = (n: number) =>
   n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'
-
-// ── Component ─────────────────────────────────────────────────────────────────
 
 const initial: FormData = {
   issuerName: '', issuerTaxId: '', issuerTradeName: '',
@@ -87,64 +94,136 @@ const initial: FormData = {
   notes: '',
 }
 
-export default function QuickInvoicePage() {
-  const [form, setForm]       = useState<FormData>(initial)
-  const [lines, setLines]     = useState<LineInput[]>([newLine()])
-  const [logoBase64, setLogo] = useState<string | null>(null)
-  const [logoPreview, setLogoPreview] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError]     = useState<string | null>(null)
-  const [result, setResult]   = useState<{ pdfBase64: string; xml: string; fileName: string } | null>(null)
-  const logoRef               = useRef<HTMLInputElement>(null)
+const FIELD_PREFIXES: [string, keyof FormData][] = [
+  ['issuer.taxId',        'issuerTaxId'],
+  ['issuer.name',         'issuerName'],
+  ['issuer.address',      'issuerAddress'],
+  ['issuer.postalCode',   'issuerPostalCode'],
+  ['issuer.city',         'issuerCity'],
+  ['issuer.provinceCode', 'issuerProvinceCode'],
+  ['customer.name',       'customerName'],
+  ['customer.taxId',      'customerTaxId'],
+  ['customer.address',    'customerAddress'],
+]
 
-  // ── Field updaters ─────────────────────────────────────────────────────────
+function toShortError(msg: string): string {
+  const s = msg.replace(/\.$/, '').trim()
+  if (/es obligatorio.*F1/i.test(s)) return 'Requerido para facturas F1'
+  if (/es obligatorio/i.test(s)) return 'Obligatorio'
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+function parseValidationErrors(
+  errors: string[],
+  lines: LineInput[]
+): { fieldErrors: FieldErrors; lineErrors: Record<string, string>; general: string[] } {
+  const fieldErrors: FieldErrors = {}
+  const lineErrors: Record<string, string> = {}
+  const general: string[] = []
+
+  for (const msg of errors) {
+    let matched = false
+    for (const [prefix, field] of FIELD_PREFIXES) {
+      if (msg.startsWith(prefix)) {
+        fieldErrors[field] = toShortError(msg.slice(prefix.length).trim())
+        matched = true
+        break
+      }
+    }
+    if (!matched) {
+      const m = msg.match(/^Línea (\d+):\s*(.+)/)
+      if (m) {
+        const lineId = lines[parseInt(m[1], 10) - 1]?.id
+        if (lineId) lineErrors[lineId] = toShortError(m[2])
+        matched = true
+      }
+    }
+    if (!matched) general.push(msg)
+  }
+
+  return { fieldErrors, lineErrors, general }
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
+
+export default function QuickInvoicePage() {
+  const [view, setView]                   = useState<'form' | 'preview'>('form')
+  const [form, setForm]                   = useState<FormData>(initial)
+  const [lines, setLines]                 = useState<LineInput[]>([newLine()])
+  const [logoBase64, setLogo]             = useState<string | null>(null)
+  const [logoPreview, setLogoPreview]     = useState<string | null>(null)
+  const [logoCompressing, setLogoCompressing] = useState(false)
+  const [loading, setLoading]             = useState(false)
+  const [error, setError]                 = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors]     = useState<FieldErrors>({})
+  const [lineErrors, setLineErrors]       = useState<Record<string, string>>({})
+  const [result, setResult]               = useState<Result | null>(null)
+  const logoRef                           = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const url = result?.pdfUrl
+    return () => { if (url) URL.revokeObjectURL(url) }
+  }, [result?.pdfUrl])
 
   const set = useCallback(
-    (field: keyof FormData) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
-      setForm(f => ({ ...f, [field]: e.target.value })),
+    (field: keyof FormData) =>
+      (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+        setForm(f => ({ ...f, [field]: e.target.value }))
+        if (field === 'invoiceType') {
+          setFieldErrors({})
+        } else {
+          setFieldErrors(f => { const n = { ...f }; delete n[field]; return n })
+        }
+      },
     []
   )
 
-  const updateLine = (id: string, field: keyof LineInput, value: string) =>
+  const updateLine = (id: string, field: keyof LineInput, value: string) => {
     setLines(ls => ls.map(l => (l.id === id ? { ...l, [field]: value } : l)))
+    if (field === 'description') {
+      setLineErrors(e => { const n = { ...e }; delete n[id]; return n })
+    }
+  }
 
   const addLine    = () => setLines(ls => [...ls, newLine()])
   const removeLine = (id: string) => setLines(ls => ls.length > 1 ? ls.filter(l => l.id !== id) : ls)
 
-  // ── Logo ───────────────────────────────────────────────────────────────────
-
-  const onLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const onLogoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    if (file.size > 1_000_000) { setError('El logo no puede superar 1 MB.'); return }
-    const reader = new FileReader()
-    reader.onload = ev => {
-      const b64 = ev.target?.result as string
-      setLogo(b64)
-      setLogoPreview(b64)
+    if (file.size > 50 * 1024 * 1024) { setError('El logo no puede superar 50 MB.'); return }
+    setLogoCompressing(true)
+    setError(null)
+    try {
+      const compressed = await compressImage(file)
+      setLogo(compressed)
+      setLogoPreview(compressed)
+    } catch {
+      setError('No se pudo procesar la imagen.')
+    } finally {
+      setLogoCompressing(false)
     }
-    reader.readAsDataURL(file)
   }
 
-  // ── Totals ─────────────────────────────────────────────────────────────────
-
-  const computed       = lines.map(computeLine)
-  const totalTaxable   = computed.reduce((s, c) => s + c.taxable, 0)
-  const totalTax       = computed.reduce((s, c) => s + c.tax, 0)
-  const totalWithh     = computed.reduce((s, c) => s + c.withholding, 0)
-  const totalAmount    = computed.reduce((s, c) => s + c.total, 0)
-  const taxGroups      = lines.reduce((g, l, i) => {
+  const computed     = lines.map(computeLine)
+  const totalTaxable = computed.reduce((s, c) => s + c.taxable, 0)
+  const totalTax     = computed.reduce((s, c) => s + c.tax, 0)
+  const totalWithh   = computed.reduce((s, c) => s + c.withholding, 0)
+  const totalAmount  = computed.reduce((s, c) => s + c.total, 0)
+  const taxGroups    = lines.reduce((g, l, i) => {
     const rate = `IVA ${l.taxRate}%`
     g[rate] = (g[rate] ?? 0) + computed[i].tax
     return g
   }, {} as Record<string, number>)
 
-  // ── Submit ─────────────────────────────────────────────────────────────────
+  const hasFieldErrors = Object.keys(fieldErrors).length > 0 || Object.keys(lineErrors).length > 0
 
   const handleGenerate = async () => {
     setError(null)
+    setFieldErrors({})
+    setLineErrors({})
     setLoading(true)
-    setResult(null)
+
     try {
       const payload: GuestInvoiceRequest = {
         invoiceNumber: form.invoiceNumber.trim(),
@@ -159,12 +238,12 @@ export default function QuickInvoicePage() {
           postalCode:   form.issuerPostalCode.trim(),
           city:         form.issuerCity.trim(),
           provinceCode: form.issuerProvinceCode.trim(),
-          iban:         form.issuerIban.trim() || undefined,
+          iban:         form.issuerIban.trim()  || undefined,
           email:        form.issuerEmail.trim() || undefined,
         },
         customer: {
           name:    form.customerName.trim(),
-          taxId:   form.customerTaxId.trim() || undefined,
+          taxId:   form.customerTaxId.trim()   || undefined,
           address: form.customerAddress.trim() || undefined,
         },
         lines: lines.map(l => ({
@@ -179,261 +258,484 @@ export default function QuickInvoicePage() {
         notes:      form.notes.trim() || undefined,
         logoBase64: logoBase64 ?? undefined,
       }
-      const res = await generateGuestInvoice(payload)
-      setResult(res)
+
+      const apiResult = await generateGuestInvoice(payload)
+
+      const pdfBlob = await buildGuestInvoicePdfBlob({
+        issuerName:       form.issuerName,
+        issuerTaxId:      form.issuerTaxId,
+        issuerTradeName:  form.issuerTradeName || undefined,
+        issuerAddress:    form.issuerAddress,
+        issuerPostalCode: form.issuerPostalCode,
+        issuerCity:       form.issuerCity,
+        issuerEmail:      form.issuerEmail || undefined,
+        issuerIban:       form.issuerIban || undefined,
+        invoiceType:      form.invoiceType,
+        seriesCode:       form.seriesCode,
+        invoiceNumber:    form.invoiceNumber,
+        issueDate:        form.issueDate,
+        customerName:     form.customerName,
+        customerTaxId:    form.customerTaxId || undefined,
+        customerAddress:  form.customerAddress || undefined,
+        notes:            form.notes || undefined,
+        lines: lines.map((l, i) => ({
+          description:  l.description,
+          quantity:     parseFloat(l.quantity) || 0,
+          unitPrice:    parseFloat(l.unitPrice) || 0,
+          taxRate:      parseFloat(l.taxRate) || 0,
+          discountRate: parseFloat(l.discountRate) || 0,
+          taxable:      computed[i].taxable,
+          tax:          computed[i].tax,
+          total:        computed[i].total,
+        })),
+        logoBase64: logoBase64 || undefined,
+      })
+
+      const pdfUrl = URL.createObjectURL(pdfBlob)
+      setResult({ xml: apiResult.xml, fileName: apiResult.fileName, pdfBlob, pdfUrl })
+      setView('preview')
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Error al generar la factura.')
+      if (e instanceof ApiValidationError) {
+        const { fieldErrors: fe, lineErrors: le, general } = parseValidationErrors(e.errors, lines)
+        setFieldErrors(fe)
+        setLineErrors(le)
+        if (general.length) setError(general.join('. '))
+      } else {
+        setError(e instanceof Error ? e.message : 'Error al generar la factura.')
+      }
     } finally {
       setLoading(false)
     }
   }
 
+  const handleNewInvoice = () => {
+    setResult(null)
+    setForm(initial)
+    setLines([newLine()])
+    setLogo(null)
+    setLogoPreview(null)
+    setFieldErrors({})
+    setLineErrors({})
+    setError(null)
+    setView('form')
+  }
+
+  const handleDownloadPdf = () => {
+    if (!result) return
+    const a = document.createElement('a')
+    a.href     = result.pdfUrl
+    a.download = `${result.fileName}.pdf`
+    a.click()
+  }
+
+  const handleDownloadXml = () => {
+    if (!result) return
+    downloadXml(result.xml, result.fileName)
+  }
+
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-background">
       {/* Nav */}
-      <nav className="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between sticky top-0 z-10 shadow-sm">
-        <span className="text-xl font-bold text-blue-700">facturas<span className="text-gray-400">.app</span></span>
+      <nav className="bg-surface-container-lowest border-b border-outline-variant/10 px-6 py-3 flex items-center justify-between sticky top-0 z-10 backdrop-blur-md">
+        <span className="text-[15px] font-bold text-on-surface tracking-tight">
+          facturas<span className="text-on-surface-variant font-normal">.app</span>
+        </span>
         <div className="flex items-center gap-4 text-sm">
-          <span className="text-gray-500 hidden sm:block">Sin registro · PDF + Facturae XML gratuitos</span>
-          <Link to="/login" className="text-blue-700 font-medium hover:underline">Iniciar sesión</Link>
+          <span className="text-on-surface-variant hidden sm:block text-[13px]">
+            Sin registro · PDF + Facturae XML gratuitos
+          </span>
+          <Link
+            to="/login"
+            className="text-[13px] font-semibold text-primary hover:text-primary/80 transition-colors"
+          >
+            Iniciar sesión
+          </Link>
         </div>
       </nav>
 
-      <div className="max-w-5xl mx-auto px-4 py-8">
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold text-gray-900">Crea tu factura</h1>
-          <p className="text-gray-500 text-sm mt-1">Sin registro · Descarga tu PDF y XML Facturae al instante</p>
+      <div className="max-w-5xl mx-auto px-4 py-10">
+        {/* Page title */}
+        <div className="mb-8">
+          <h1 className="text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
+            {view === 'preview'
+              ? `${form.seriesCode}-${form.invoiceNumber}`
+              : 'Crea tu factura'}
+          </h1>
+          <p className="text-[13px] text-on-surface-variant mt-2">
+            {view === 'preview'
+              ? `${form.issuerName} · ${new Date(form.issueDate).toLocaleDateString('es-ES')}`
+              : 'Sin registro · Descarga tu PDF y XML Facturae al instante'}
+          </p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* ── FORM ── */}
-          <div className="lg:col-span-2 space-y-5">
 
-            {/* Logo */}
-            <Section title="Logo (opcional)">
-              <div
-                className="border-2 border-dashed border-gray-200 rounded-lg p-4 text-center cursor-pointer hover:border-blue-400 transition-colors"
-                onClick={() => logoRef.current?.click()}
-              >
-                {logoPreview
-                  ? <img src={logoPreview} alt="Logo" className="h-16 mx-auto object-contain" />
-                  : <p className="text-gray-400 text-sm">Haz clic para subir tu logo (PNG/JPG, máx. 1 MB)</p>
-                }
-              </div>
-              <input ref={logoRef} type="file" accept="image/*" className="hidden" onChange={onLogoChange} />
-              {logoPreview && (
-                <button
-                  className="text-xs text-red-500 hover:underline mt-1"
-                  onClick={() => { setLogo(null); setLogoPreview(null) }}
+          {/* ── LEFT: form or preview ── */}
+          <div className="lg:col-span-2">
+            <AnimatePresence mode="wait">
+              {view === 'form' ? (
+                <motion.div
+                  key="form"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                  className="space-y-4"
                 >
-                  Eliminar logo
-                </button>
-              )}
-            </Section>
+                  {/* Logo */}
+                  <Card>
+                    <SectionHeader title="Logo (opcional)" />
+                    <div
+                      className="border-2 border-dashed border-outline-variant/40 rounded-xl p-6 text-center cursor-pointer hover:border-primary/40 hover:bg-primary-fixed/10 transition-all"
+                      onClick={() => !logoCompressing && logoRef.current?.click()}
+                    >
+                      {logoCompressing ? (
+                        <div className="flex flex-col items-center gap-2">
+                          <div className="h-5 w-5 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
+                          <p className="text-[12px] text-on-surface-variant">Comprimiendo imagen…</p>
+                        </div>
+                      ) : logoPreview ? (
+                        <img src={logoPreview} alt="Logo" className="h-16 mx-auto object-contain" />
+                      ) : (
+                        <p className="text-[13px] text-on-surface-variant">
+                          Haz clic para subir tu logo{' '}
+                          <span className="text-on-surface-variant/60">(PNG/JPG, máx. 50 MB — se comprime automáticamente)</span>
+                        </p>
+                      )}
+                    </div>
+                    <input ref={logoRef} type="file" accept="image/*" className="hidden" onChange={onLogoChange} />
+                    {logoPreview && !logoCompressing && (
+                      <button
+                        className="text-[12px] text-error hover:text-error/80 mt-2 transition-colors"
+                        onClick={() => { setLogo(null); setLogoPreview(null) }}
+                      >
+                        Eliminar logo
+                      </button>
+                    )}
+                  </Card>
 
-            {/* Emisor */}
-            <Section title="Tus datos (Emisor)">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Field label="NIF / CIF *" value={form.issuerTaxId} onChange={set('issuerTaxId')} placeholder="B12345678" />
-                <Field label="Nombre / Razón social *" value={form.issuerName} onChange={set('issuerName')} placeholder="Mi Empresa SL" />
-                <Field label="Nombre comercial" value={form.issuerTradeName} onChange={set('issuerTradeName')} placeholder="Opcional" />
-                <Field label="Dirección *" value={form.issuerAddress} onChange={set('issuerAddress')} placeholder="Calle Mayor 1" />
-                <Field label="Código postal *" value={form.issuerPostalCode} onChange={set('issuerPostalCode')} placeholder="28001" />
-                <Field label="Ciudad *" value={form.issuerCity} onChange={set('issuerCity')} placeholder="Madrid" />
-                <Field label="Cód. provincia *" value={form.issuerProvinceCode} onChange={set('issuerProvinceCode')} placeholder="28" />
-                <Field label="IBAN (pago)" value={form.issuerIban} onChange={set('issuerIban')} placeholder="ES91 2100..." />
-                <Field label="Email" value={form.issuerEmail} onChange={set('issuerEmail')} placeholder="info@empresa.com" />
-              </div>
-            </Section>
+                  {/* Emisor */}
+                  <Card>
+                    <SectionHeader title="Tus datos (Emisor)" />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Input label="NIF / CIF" required placeholder="B12345678"
+                        value={form.issuerTaxId}      onChange={set('issuerTaxId')}
+                        error={fieldErrors.issuerTaxId} />
+                      <Input label="Nombre / Razón social" required placeholder="Mi Empresa SL"
+                        value={form.issuerName}        onChange={set('issuerName')}
+                        error={fieldErrors.issuerName} />
+                      <Input label="Nombre comercial" placeholder="Opcional"
+                        value={form.issuerTradeName}   onChange={set('issuerTradeName')} />
+                      <Input label="Dirección" required placeholder="Calle Mayor 1"
+                        value={form.issuerAddress}     onChange={set('issuerAddress')}
+                        error={fieldErrors.issuerAddress} />
+                      <Input label="Código postal" required placeholder="28001"
+                        value={form.issuerPostalCode}  onChange={set('issuerPostalCode')}
+                        error={fieldErrors.issuerPostalCode} />
+                      <Input label="Ciudad" required placeholder="Madrid"
+                        value={form.issuerCity}        onChange={set('issuerCity')}
+                        error={fieldErrors.issuerCity} />
+                      <Input label="Cód. provincia" required placeholder="28"
+                        value={form.issuerProvinceCode} onChange={set('issuerProvinceCode')}
+                        error={fieldErrors.issuerProvinceCode} />
+                      <Input label="IBAN (pago)" placeholder="ES91 2100..."
+                        value={form.issuerIban}        onChange={set('issuerIban')} />
+                      <Input label="Email" type="email" placeholder="info@empresa.com"
+                        value={form.issuerEmail}       onChange={set('issuerEmail')} />
+                    </div>
+                  </Card>
 
-            {/* Datos de la factura */}
-            <Section title="Datos de la factura">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="text-xs font-medium text-gray-600 block mb-1">Tipo *</label>
-                  <select
-                    value={form.invoiceType}
-                    onChange={set('invoiceType')}
-                    className="w-full border border-gray-200 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  >
-                    <option value="F1">F1 – Completa</option>
-                    <option value="F2">F2 – Simplificada</option>
-                  </select>
-                </div>
-                <Field label="Serie *" value={form.seriesCode} onChange={set('seriesCode')} placeholder="FACT" />
-                <Field label="Número *" value={form.invoiceNumber} onChange={set('invoiceNumber')} placeholder="001" />
-                <div>
-                  <label className="text-xs font-medium text-gray-600 block mb-1">Fecha *</label>
-                  <input
-                    type="date"
-                    value={form.issueDate}
-                    onChange={set('issueDate')}
-                    className="w-full border border-gray-200 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-            </Section>
+                  {/* Datos de la factura */}
+                  <Card>
+                    <SectionHeader title="Datos de la factura" />
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-sm font-medium text-gray-700">Tipo <span className="text-red-500">*</span></label>
+                        <select
+                          value={form.invoiceType}
+                          onChange={set('invoiceType')}
+                          className="h-10 w-full rounded-lg border border-outline-variant/20 bg-surface-container-lowest px-3 text-[13px] text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                        >
+                          <option value="F1">F1 – Completa</option>
+                          <option value="F2">F2 – Simplificada</option>
+                        </select>
+                      </div>
+                      <Input label="Serie" required placeholder="FACT"
+                        value={form.seriesCode}    onChange={set('seriesCode')} />
+                      <Input label="Número" required placeholder="001"
+                        value={form.invoiceNumber} onChange={set('invoiceNumber')} />
+                      <Input label="Fecha" required type="date"
+                        value={form.issueDate}     onChange={set('issueDate')} />
+                    </div>
+                  </Card>
 
-            {/* Receptor */}
-            <Section title={`Receptor ${form.invoiceType === 'F1' ? '' : '(opcional para F2)'}`}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {form.invoiceType === 'F1' && (
-                  <Field label="NIF / CIF *" value={form.customerTaxId} onChange={set('customerTaxId')} placeholder="A98765432" />
-                )}
-                <Field label={`Nombre ${form.invoiceType === 'F1' ? '*' : ''}`} value={form.customerName} onChange={set('customerName')} placeholder="Cliente SA" />
-                <Field label="Dirección" value={form.customerAddress} onChange={set('customerAddress')} placeholder="Av. Principal 5" />
-              </div>
-            </Section>
+                  {/* Receptor */}
+                  <Card>
+                    <SectionHeader title={`Receptor${form.invoiceType === 'F2' ? ' (opcional para F2)' : ''}`} />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {form.invoiceType === 'F1' && (
+                        <Input label="NIF / CIF" required placeholder="A98765432"
+                          value={form.customerTaxId}   onChange={set('customerTaxId')}
+                          error={fieldErrors.customerTaxId} />
+                      )}
+                      <Input
+                        label={`Nombre${form.invoiceType === 'F1' ? '' : ' (opcional)'}`}
+                        required={form.invoiceType === 'F1'}
+                        placeholder="Cliente SA"
+                        value={form.customerName}    onChange={set('customerName')}
+                        error={fieldErrors.customerName}
+                      />
+                      <Input label="Dirección" placeholder="Av. Principal 5"
+                        value={form.customerAddress} onChange={set('customerAddress')}
+                        error={fieldErrors.customerAddress} />
+                    </div>
+                  </Card>
 
-            {/* Líneas */}
-            <Section title="Líneas">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="bg-blue-700 text-white">
-                      {['Descripción', 'Cant.', 'P. Unit. (s/IVA)', 'IVA %', 'Desc. %', 'IRPF %', 'Total', ''].map(h => (
-                        <th key={h} className="px-2 py-2 text-left font-medium">{h}</th>
+                  {/* Líneas */}
+                  <Card>
+                    <div className="flex items-center justify-between mb-5">
+                      <SectionHeader title="Líneas" noMargin />
+                      <button
+                        onClick={addLine}
+                        className="flex items-center gap-1.5 text-[13px] text-primary font-semibold hover:text-primary/80 transition-colors"
+                      >
+                        <span className="text-[18px] leading-none">+</span>
+                        Añadir línea
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-[1fr_60px_88px_64px_60px_60px_72px_28px] gap-1.5 mb-2 px-0.5">
+                      {['Descripción', 'Cant.', 'P. Unit.', 'IVA %', 'Dto. %', 'IRPF %', 'Total', ''].map(h => (
+                        <span key={h} className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">{h}</span>
                       ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lines.map((l, i) => {
-                      const c = computed[i]
-                      return (
-                        <tr key={l.id} className={i % 2 === 0 ? 'bg-white' : 'bg-gray-50'}>
-                          <td className="px-1 py-1">
-                            <input
-                              value={l.description}
-                              onChange={e => updateLine(l.id, 'description', e.target.value)}
-                              placeholder="Descripción del servicio"
-                              className="w-full border border-gray-200 rounded px-2 py-1 text-xs focus:ring-1 focus:ring-blue-400 focus:outline-none min-w-[160px]"
-                            />
-                          </td>
-                          <td className="px-1 py-1"><LineNumInput id={l.id} field="quantity" value={l.quantity} onChange={updateLine} /></td>
-                          <td className="px-1 py-1"><LineNumInput id={l.id} field="unitPrice" value={l.unitPrice} onChange={updateLine} placeholder="0,00" /></td>
-                          <td className="px-1 py-1">
+                    </div>
+
+                    <AnimatePresence>
+                      {lines.map((l, i) => {
+                        const c         = computed[i]
+                        const descError = lineErrors[l.id]
+                        return (
+                          <motion.div
+                            key={l.id}
+                            initial={{ opacity: 0, y: -6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.15 }}
+                            className="grid grid-cols-[1fr_60px_88px_64px_60px_60px_72px_28px] gap-1.5 items-start mb-2"
+                          >
+                            <div className="flex flex-col gap-0.5">
+                              <input
+                                value={l.description}
+                                onChange={e => updateLine(l.id, 'description', e.target.value)}
+                                placeholder="Descripción del servicio"
+                                className={[
+                                  'h-10 w-full rounded-lg border bg-surface-container-lowest px-2.5 text-[13px] text-on-surface',
+                                  'placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 transition-all',
+                                  descError
+                                    ? 'border-red-300 focus:ring-red-500/20 focus:border-red-400'
+                                    : 'border-outline-variant/20 focus:ring-primary/20 focus:border-primary',
+                                ].join(' ')}
+                              />
+                              {descError && (
+                                <span className="text-[11px] text-red-600 leading-tight">{descError}</span>
+                              )}
+                            </div>
+                            <LineNumInput id={l.id} field="quantity"       value={l.quantity}       onChange={updateLine} />
+                            <LineNumInput id={l.id} field="unitPrice"      value={l.unitPrice}      onChange={updateLine} placeholder="0,00" />
                             <select
                               value={l.taxRate}
                               onChange={e => updateLine(l.id, 'taxRate', e.target.value)}
-                              className="border border-gray-200 rounded px-1 py-1 text-xs w-full focus:ring-1 focus:ring-blue-400 focus:outline-none"
+                              className="h-10 w-full rounded-lg border border-outline-variant/20 bg-surface-container-lowest px-1.5 text-[13px] text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
                             >
                               {['0', '4', '10', '21'].map(r => <option key={r} value={r}>{r}%</option>)}
                             </select>
-                          </td>
-                          <td className="px-1 py-1"><LineNumInput id={l.id} field="discountRate" value={l.discountRate} onChange={updateLine} /></td>
-                          <td className="px-1 py-1"><LineNumInput id={l.id} field="withholdingRate" value={l.withholdingRate} onChange={updateLine} /></td>
-                          <td className="px-1 py-1 text-right font-medium whitespace-nowrap">{fmt(c.total)}</td>
-                          <td className="px-1 py-1">
+                            <LineNumInput id={l.id} field="discountRate"   value={l.discountRate}   onChange={updateLine} />
+                            <LineNumInput id={l.id} field="withholdingRate" value={l.withholdingRate} onChange={updateLine} />
+                            <span className="h-10 flex items-center text-[13px] font-semibold text-on-surface tabular-nums justify-end pr-1">
+                              {fmt(c.total)}
+                            </span>
                             <button
                               onClick={() => removeLine(l.id)}
-                              className="text-red-400 hover:text-red-600 px-1"
-                              title="Eliminar línea"
-                            >✕</button>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <button
-                onClick={addLine}
-                className="mt-2 text-sm text-blue-600 hover:underline font-medium"
-              >
-                + Añadir línea
-              </button>
-            </Section>
+                              disabled={lines.length === 1}
+                              className="h-10 w-7 flex items-center justify-center rounded-lg text-on-surface-variant/30 hover:text-error hover:bg-error-container transition-colors disabled:opacity-20 disabled:cursor-not-allowed"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </motion.div>
+                        )
+                      })}
+                    </AnimatePresence>
+                  </Card>
 
-            {/* Notas */}
-            <Section title="Notas (opcional)">
-              <textarea
-                value={form.notes}
-                onChange={set('notes')}
-                rows={2}
-                placeholder="Forma de pago, condiciones, etc."
-                className="w-full border border-gray-200 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none"
-              />
-            </Section>
+                  {/* Notas */}
+                  <Card>
+                    <SectionHeader title="Notas (opcional)" />
+                    <textarea
+                      value={form.notes}
+                      onChange={set('notes')}
+                      rows={2}
+                      placeholder="Forma de pago, condiciones, etc."
+                      className="w-full rounded-lg border border-outline-variant/20 bg-surface-container-lowest px-3 py-2.5 text-[13px] text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all resize-none"
+                    />
+                  </Card>
+                </motion.div>
+              ) : (
+                /* ── PDF preview ── */
+                <motion.div
+                  key="preview"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.2 }}
+                  className="rounded-xl overflow-hidden border border-outline-variant/10 bg-[#f1f3f4]"
+                  style={{ height: 'calc(100vh - 11rem)' }}
+                >
+                  <iframe
+                    src={result?.pdfUrl}
+                    className="w-full h-full border-0"
+                    title={`Factura ${form.seriesCode}-${form.invoiceNumber}`}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
-          {/* ── PANEL TOTALES + ACCIÓN ── */}
+          {/* ── RIGHT: totals + actions (always visible) ── */}
           <div className="lg:col-span-1">
             <div className="sticky top-20 space-y-4">
-              <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
-                <h3 className="font-semibold text-gray-800 mb-4 text-sm">Resumen</h3>
+              <Card>
+                <SectionHeader title="Resumen" />
 
-                <div className="space-y-1 text-sm">
-                  <TotalRow label="Base imponible" value={fmt(totalTaxable)} />
+                <div className="space-y-1.5 text-[13.5px]">
+                  <div className="flex justify-between text-on-surface-variant">
+                    <span>Base imponible</span>
+                    <span className="font-medium text-on-surface tabular-nums">{fmt(totalTaxable)}</span>
+                  </div>
                   {Object.entries(taxGroups).map(([label, amount]) => (
-                    <TotalRow key={label} label={label} value={fmt(amount)} />
+                    <div key={label} className="flex justify-between text-on-surface-variant">
+                      <span>{label}</span>
+                      <span className="font-medium text-on-surface tabular-nums">{fmt(amount)}</span>
+                    </div>
                   ))}
                   {totalWithh > 0 && (
-                    <TotalRow label="IRPF (retención)" value={`- ${fmt(totalWithh)}`} muted />
+                    <div className="flex justify-between text-on-surface-variant/60">
+                      <span>IRPF (retención)</span>
+                      <span className="font-medium tabular-nums">- {fmt(totalWithh)}</span>
+                    </div>
                   )}
                 </div>
 
-                <div className="border-t border-gray-200 mt-3 pt-3">
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-gray-900">TOTAL</span>
-                    <span className="font-bold text-lg text-blue-700">{fmt(totalAmount)}</span>
+                <div className="border-t border-outline-variant/10 mt-3 pt-3">
+                  <div className="flex justify-between items-center text-[15px] font-semibold text-on-surface">
+                    <span>Total</span>
+                    <span className="tabular-nums">{fmt(totalAmount)}</span>
                   </div>
                 </div>
 
-                {error && (
-                  <div className="mt-3 bg-red-50 border border-red-200 rounded-md p-3 text-xs text-red-700">
-                    {error}
-                  </div>
-                )}
+                <AnimatePresence mode="wait">
+                  {view === 'form' ? (
+                    <motion.div
+                      key="form-actions"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.15 }}
+                    >
+                      <AnimatePresence>
+                        {hasFieldErrors && (
+                          <motion.p
+                            initial={{ opacity: 0, y: -4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.15 }}
+                            className="mt-3 text-[12px] text-red-500"
+                          >
+                            Completa los campos marcados para continuar.
+                          </motion.p>
+                        )}
+                      </AnimatePresence>
 
-                {/* Generate button */}
-                {!result && (
-                  <button
-                    onClick={handleGenerate}
-                    disabled={loading}
-                    className="mt-4 w-full bg-blue-700 hover:bg-blue-800 disabled:bg-blue-400 text-white font-semibold py-2.5 rounded-lg text-sm transition-colors"
-                  >
-                    {loading ? 'Generando…' : '⬇ Generar factura'}
-                  </button>
-                )}
+                      {error && (
+                        <div className="mt-3 bg-error-container rounded-xl px-3.5 py-2.5 text-[12px] text-error">
+                          {error}
+                        </div>
+                      )}
 
-                {/* Download buttons */}
-                {result && (
-                  <div className="mt-4 space-y-2">
-                    <button
-                      onClick={() => downloadPdf(result.pdfBase64, result.fileName)}
-                      className="w-full bg-blue-700 hover:bg-blue-800 text-white font-semibold py-2.5 rounded-lg text-sm transition-colors"
+                      <button
+                        onClick={handleGenerate}
+                        disabled={loading}
+                        className="mt-4 w-full flex items-center justify-center gap-2 bg-primary text-white font-semibold py-3 rounded-full text-[13.5px] hover:brightness-110 transition-all disabled:opacity-60"
+                      >
+                        {loading ? (
+                          <>
+                            <div className="h-4 w-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                            Generando…
+                          </>
+                        ) : (
+                          'Generar factura'
+                        )}
+                      </button>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="preview-actions"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.15 }}
+                      className="mt-4 space-y-2"
                     >
-                      📄 Descargar PDF
-                    </button>
-                    <button
-                      onClick={() => downloadXml(result.xml, result.fileName)}
-                      className="w-full bg-white hover:bg-gray-50 border border-blue-300 text-blue-700 font-semibold py-2.5 rounded-lg text-sm transition-colors"
-                    >
-                      📋 Descargar XML (Facturae)
-                    </button>
-                    <button
-                      onClick={() => setResult(null)}
-                      className="w-full text-xs text-gray-400 hover:text-gray-600 mt-1"
-                    >
-                      Modificar y regenerar
-                    </button>
-                  </div>
-                )}
-              </div>
+                      <button
+                        onClick={handleDownloadPdf}
+                        className="w-full flex items-center justify-center gap-2 bg-primary text-white font-semibold py-3 rounded-full text-[13.5px] hover:brightness-110 transition-all"
+                      >
+                        <Download className="h-4 w-4" />
+                        Descargar PDF
+                      </button>
+                      <button
+                        onClick={handleDownloadXml}
+                        className="w-full flex items-center justify-center gap-2 bg-surface-container border border-outline-variant/30 text-on-surface font-semibold py-3 rounded-full text-[13.5px] hover:bg-surface-container-low transition-all"
+                      >
+                        <FileDown className="h-4 w-4" />
+                        Descargar XML (Facturae)
+                      </button>
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          onClick={() => setView('form')}
+                          className="flex-1 text-[12px] text-on-surface-variant hover:text-on-surface transition-colors py-1.5"
+                        >
+                          Editar factura
+                        </button>
+                        <span className="text-outline-variant/30 text-[12px] py-1.5">·</span>
+                        <button
+                          onClick={handleNewInvoice}
+                          className="flex-1 flex items-center justify-center gap-1 text-[12px] text-primary font-semibold hover:text-primary/80 transition-colors py-1.5"
+                        >
+                          <FilePlus className="h-3.5 w-3.5" />
+                          Nueva factura
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </Card>
 
               {/* Compliance upsell */}
-              <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-xs text-blue-800">
-                <p className="font-semibold mb-1">¿Necesitas VeriFactu?</p>
-                <p className="text-blue-600">
+              <div className="bg-primary-fixed/40 border border-primary/20 rounded-xl p-4">
+                <p className="text-[12px] font-semibold text-on-surface mb-1">¿Necesitas VeriFactu?</p>
+                <p className="text-[12px] text-on-surface-variant leading-relaxed">
                   Este documento no está registrado en la AEAT. Activa el{' '}
-                  <Link to="/register" className="underline font-medium">Plan Compliance</Link>{' '}
+                  <Link to="/register" className="underline font-semibold text-primary">
+                    Plan Compliance
+                  </Link>{' '}
                   para hash chain, QR fiscal y trazabilidad oficial.
                 </p>
               </div>
             </div>
           </div>
+
         </div>
       </div>
     </div>
@@ -442,34 +744,50 @@ export default function QuickInvoicePage() {
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Card({ children }: { children: React.ReactNode }) {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5">
-      <h2 className="text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">{title}</h2>
+    <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
       {children}
     </div>
   )
 }
 
-function Field({
-  label, value, onChange, placeholder,
-}: {
-  label: string
-  value: string
-  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void
-  placeholder?: string
-}) {
+function SectionHeader({ title, noMargin }: { title: string; noMargin?: boolean }) {
   return (
-    <div>
-      <label className="text-xs font-medium text-gray-600 block mb-1">{label}</label>
-      <input
-        value={value}
-        onChange={onChange}
-        placeholder={placeholder}
-        className="w-full border border-gray-200 rounded-md px-2 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
-      />
+    <div className={`flex items-center gap-3 ${noMargin ? '' : 'mb-5'}`}>
+      <div className="w-1 h-6 bg-primary rounded-full flex-shrink-0" />
+      <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">{title}</p>
     </div>
   )
+}
+
+function compressImage(file: File, maxDimension = 800, quality = 0.82): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    const url = URL.createObjectURL(file)
+    img.onload = () => {
+      URL.revokeObjectURL(url)
+      let { width, height } = img
+      if (width > maxDimension || height > maxDimension) {
+        if (width >= height) {
+          height = Math.round(height * maxDimension / width)
+          width  = maxDimension
+        } else {
+          width  = Math.round(width * maxDimension / height)
+          height = maxDimension
+        }
+      }
+      const canvas = document.createElement('canvas')
+      canvas.width  = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { reject(new Error('canvas not supported')); return }
+      ctx.drawImage(img, 0, 0, width, height)
+      resolve(canvas.toDataURL('image/jpeg', quality))
+    }
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('load failed')) }
+    img.src = url
+  })
 }
 
 function LineNumInput({
@@ -488,16 +806,7 @@ function LineNumInput({
       onChange={e => onChange(id, field, e.target.value)}
       placeholder={placeholder ?? '0'}
       step="any"
-      className="border border-gray-200 rounded px-2 py-1 text-xs w-20 focus:ring-1 focus:ring-blue-400 focus:outline-none"
+      className="h-10 w-full rounded-lg border border-outline-variant/20 bg-surface-container-lowest px-2 text-[13px] text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
     />
-  )
-}
-
-function TotalRow({ label, value, muted }: { label: string; value: string; muted?: boolean }) {
-  return (
-    <div className={`flex justify-between ${muted ? 'text-gray-400' : 'text-gray-700'}`}>
-      <span>{label}</span>
-      <span className="font-medium">{value}</span>
-    </div>
   )
 }

@@ -16,8 +16,10 @@ const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: str
   Issued:    { label: 'Emitida',           bg: 'bg-tertiary-fixed',                  text: 'text-on-tertiary-fixed-variant' },
   Submitted: { label: 'Enviada a AEAT',    bg: 'bg-primary-fixed',                   text: 'text-on-primary-fixed-variant' },
   Accepted:  { label: 'Aceptada por AEAT', bg: 'bg-primary-fixed',                   text: 'text-on-primary-fixed-variant' },
-  Rejected:  { label: 'Rechazada',         bg: 'bg-error-container',                 text: 'text-on-error-container' },
+  Rejected:  { label: 'Rechazada por AEAT',bg: 'bg-error-container',                 text: 'text-on-error-container' },
   Cancelled: { label: 'Anulada',           bg: 'bg-error-container',                 text: 'text-on-error-container' },
+  Voided:    { label: 'Anulada (AEAT)',    bg: 'bg-error-container',                 text: 'text-on-error-container' },
+  Rectified: { label: 'Rectificada',       bg: 'bg-surface-container-high',          text: 'text-on-surface-variant' },
 }
 
 const invoiceTypeLabel: Record<string, string> = {
@@ -233,8 +235,22 @@ export default function InvoiceDetailPage() {
             </>
           )}
 
+          {/* Rejected — re-submit action */}
+          {invoice.status === 'Rejected' && (
+            <button
+              onClick={() => submit.mutate(invoice.id)}
+              disabled={submit.isPending}
+              className="h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+            >
+              <span className="flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4" />
+                Re-enviar a AEAT
+              </span>
+            </button>
+          )}
+
           {/* Rectify button */}
-          {['Issued', 'Submitted', 'Accepted'].includes(invoice.status) && (
+          {['Issued', 'Submitted', 'Accepted', 'Rejected'].includes(invoice.status) && (
             <button
               onClick={() => setShowRectifyInfo(true)}
               className="flex items-center gap-1.5 h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-colors"
@@ -255,6 +271,27 @@ export default function InvoiceDetailPage() {
       {submit.error && (
         <div className="mb-4 px-4 py-3 rounded-xl bg-error-container text-error text-[13px]">
           Error al enviar a AEAT. Inténtalo de nuevo.
+        </div>
+      )}
+
+      {/* Rejection recovery banner */}
+      {invoice.status === 'Rejected' && (
+        <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 px-5 py-4">
+          <div className="flex items-start gap-3">
+            <Icon name="error" size={20} className="text-red-600 mt-0.5 shrink-0" />
+            <div>
+              <p className="text-[13px] font-semibold text-red-800 mb-1">
+                Esta factura fue rechazada por la AEAT
+              </p>
+              <p className="text-[12px] text-red-700 leading-relaxed">
+                Consulta el libro registro VeriFactu para ver el código de error devuelto por la AEAT.
+                Una vez identificado el motivo, puedes usar el botón{' '}
+                <span className="font-semibold">Re-enviar a AEAT</span> para intentar el reenvío,
+                o <span className="font-semibold">Rectificar</span> si la factura contiene un error
+                de datos que debes corregir primero.
+              </p>
+            </div>
+          </div>
         </div>
       )}
 

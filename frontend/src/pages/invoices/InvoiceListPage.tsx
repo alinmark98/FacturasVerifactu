@@ -16,22 +16,26 @@ import type { InvoiceStatus, InvoiceSummary } from '../../types/invoice.types'
 const PAGE_SIZE = 50
 
 const STATUS_OPTIONS = [
-  { value: '',          label: 'Todas'    },
-  { value: 'Draft',     label: 'Borrador' },
-  { value: 'Issued',    label: 'Emitida'  },
-  { value: 'Submitted', label: 'En AEAT'  },
-  { value: 'Accepted',  label: 'Aceptada' },
-  { value: 'Rejected',  label: 'Rechazada'},
-  { value: 'Cancelled', label: 'Anulada'  },
+  { value: '',           label: 'Todas'      },
+  { value: 'Draft',      label: 'Borrador'   },
+  { value: 'Issued',     label: 'Emitida'    },
+  { value: 'Submitted',  label: 'En AEAT'    },
+  { value: 'Accepted',   label: 'Aceptada'   },
+  { value: 'Rejected',   label: 'Rechazada'  },
+  { value: 'Cancelled',  label: 'Anulada'    },
+  { value: 'Voided',     label: 'Anulada (AEAT)' },
+  { value: 'Rectified',  label: 'Rectificada'},
 ]
 
 const STATUS_CFG: Record<InvoiceStatus, { label: string; bg: string; text: string; dot: string }> = {
-  Draft:     { label: 'Borrador',  bg: 'bg-gray-100',    text: 'text-gray-500',    dot: 'bg-gray-400'    },
-  Issued:    { label: 'Emitida',   bg: 'bg-blue-50',     text: 'text-blue-700',    dot: 'bg-blue-500'    },
-  Submitted: { label: 'Enviada',   bg: 'bg-violet-50',   text: 'text-violet-700',  dot: 'bg-violet-500'  },
-  Accepted:  { label: 'Aceptada',  bg: 'bg-emerald-50',  text: 'text-emerald-700', dot: 'bg-emerald-500' },
-  Rejected:  { label: 'Rechazada', bg: 'bg-red-50',      text: 'text-red-700',     dot: 'bg-red-500'     },
-  Cancelled: { label: 'Anulada',   bg: 'bg-amber-50',    text: 'text-amber-700',   dot: 'bg-amber-500'   },
+  Draft:     { label: 'Borrador',    bg: 'bg-gray-100',    text: 'text-gray-500',    dot: 'bg-gray-400'    },
+  Issued:    { label: 'Emitida',     bg: 'bg-blue-50',     text: 'text-blue-700',    dot: 'bg-blue-500'    },
+  Submitted: { label: 'Enviada',     bg: 'bg-violet-50',   text: 'text-violet-700',  dot: 'bg-violet-500'  },
+  Accepted:  { label: 'Aceptada',    bg: 'bg-emerald-50',  text: 'text-emerald-700', dot: 'bg-emerald-500' },
+  Rejected:  { label: 'Rechazada',   bg: 'bg-red-50',      text: 'text-red-700',     dot: 'bg-red-500'     },
+  Cancelled: { label: 'Anulada',     bg: 'bg-amber-50',    text: 'text-amber-700',   dot: 'bg-amber-500'   },
+  Voided:    { label: 'Anulada (AEAT)', bg: 'bg-red-50',   text: 'text-red-700',     dot: 'bg-red-500'     },
+  Rectified: { label: 'Rectificada', bg: 'bg-gray-100',    text: 'text-gray-500',    dot: 'bg-gray-400'    },
 }
 
 function fmtFilterDate(iso: string) {

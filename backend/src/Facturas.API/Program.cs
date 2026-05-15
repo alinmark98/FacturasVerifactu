@@ -143,6 +143,13 @@ try
             policy.RequireRole("SuperAdmin"));
     });
 
+    // ── In-memory cache (idempotency keys, etc.) ─────────────────────────────
+    builder.Services.AddMemoryCache(options =>
+    {
+        // Cap total cache size at 128 MB to prevent unbounded growth
+        options.SizeLimit = 128 * 1024 * 1024;
+    });
+
     // ── Controllers ───────────────────────────────────────────────────────────
     builder.Services.AddControllers()
         .AddJsonOptions(opts =>
@@ -380,6 +387,7 @@ try
     });
 
     app.UseMiddleware<ExceptionHandlingMiddleware>();
+    app.UseMiddleware<IdempotencyMiddleware>();
 
     // ── Headers de seguridad HTTP — OWASP Secure Headers Project ─────────────
     app.Use(async (context, next) =>

@@ -14,12 +14,14 @@ function getGreeting() {
 }
 
 const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: string }> = {
-  Draft:     { label: 'Borrador', bg: 'bg-surface-container-high',  text: 'text-on-surface-variant' },
-  Issued:    { label: 'Emitida',  bg: 'bg-tertiary-fixed',           text: 'text-on-tertiary-fixed-variant' },
-  Submitted: { label: 'En AEAT',  bg: 'bg-secondary-fixed',          text: 'text-on-secondary-fixed-variant' },
-  Accepted:  { label: 'Aceptada', bg: 'bg-primary-fixed',            text: 'text-on-primary-fixed-variant' },
-  Rejected:  { label: 'Rechazada',bg: 'bg-error-container',          text: 'text-on-error-container' },
-  Cancelled: { label: 'Anulada',  bg: 'bg-error-container',          text: 'text-on-error-container' },
+  Draft:     { label: 'Borrador',   bg: 'bg-surface-container-high',  text: 'text-on-surface-variant' },
+  Issued:    { label: 'Emitida',    bg: 'bg-tertiary-fixed',           text: 'text-on-tertiary-fixed-variant' },
+  Submitted: { label: 'En AEAT',    bg: 'bg-secondary-fixed',          text: 'text-on-secondary-fixed-variant' },
+  Accepted:  { label: 'Aceptada',   bg: 'bg-primary-fixed',            text: 'text-on-primary-fixed-variant' },
+  Rejected:  { label: 'Rechazada',  bg: 'bg-error-container',          text: 'text-on-error-container' },
+  Cancelled: { label: 'Anulada',    bg: 'bg-error-container',          text: 'text-on-error-container' },
+  Voided:    { label: 'Anulada',    bg: 'bg-error-container',          text: 'text-on-error-container' },
+  Rectified: { label: 'Rectificada',bg: 'bg-surface-container-high',   text: 'text-on-surface-variant' },
 }
 
 const container = { hidden: {}, show: { transition: { staggerChildren: 0.06 } } }

@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { invoicesApi, type ListInvoicesParams, type CreateInvoicePayload } from '../api/invoices'
 import { useAuthStore } from '../store/authStore'
@@ -31,9 +32,15 @@ export function useInvoice(id: string) {
 
 export function useCreateInvoice() {
   const queryClient = useQueryClient()
+  // One key per form session — survives retries after network failure, rotates on success
+  const idempotencyKey = useRef(crypto.randomUUID())
   return useMutation({
-    mutationFn: (payload: CreateInvoicePayload) => invoicesApi.create(payload),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: QUERY_KEYS.all }),
+    mutationFn: (payload: CreateInvoicePayload) =>
+      invoicesApi.create(payload, idempotencyKey.current),
+    onSuccess: () => {
+      idempotencyKey.current = crypto.randomUUID()
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.all })
+    },
   })
 }
 

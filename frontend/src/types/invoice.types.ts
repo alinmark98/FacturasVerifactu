@@ -1,5 +1,5 @@
 // Matches backend InvoiceStatus enum
-export type InvoiceStatus = 'Draft' | 'Issued' | 'Submitted' | 'Accepted' | 'Rejected' | 'Cancelled'
+export type InvoiceStatus = 'Draft' | 'Issued' | 'Submitted' | 'Accepted' | 'Rejected' | 'Cancelled' | 'Voided' | 'Rectified'
 
 // Matches backend InvoiceType enum (AEAT VeriFactu types)
 export type InvoiceType = 'F1' | 'F2' | 'F3' | 'R1' | 'R2' | 'R3' | 'R4' | 'R5'

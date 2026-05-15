@@ -51,8 +51,11 @@ export const invoicesApi = {
     return data
   },
 
-  create: async (payload: CreateInvoicePayload): Promise<InvoiceDetail> => {
-    const { data } = await apiClient.post('/invoices', payload)
+  create: async (payload: CreateInvoicePayload, idempotencyKey?: string): Promise<InvoiceDetail> => {
+    const key = idempotencyKey ?? crypto.randomUUID()
+    const { data } = await apiClient.post('/invoices', payload, {
+      headers: { 'Idempotency-Key': key },
+    })
     return data
   },
 

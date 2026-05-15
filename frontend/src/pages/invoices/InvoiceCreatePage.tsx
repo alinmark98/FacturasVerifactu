@@ -4,7 +4,7 @@ import { useForm, useFieldArray, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Trash2, CheckCircle2, FileText, X, AlertTriangle } from 'lucide-react'
+import { Trash2, CheckCircle2, FileText, X, AlertTriangle, Loader2 } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
@@ -15,6 +15,8 @@ import { useCreateInvoice } from '../../hooks/useInvoices'
 import { invoicesApi } from '../../api/invoices'
 import { useAuthStore } from '../../store/authStore'
 import { formatEuro, formatDate } from '../../utils/formatters'
+import { isPlanUpgradeError, planErrorMessage } from '../../utils/planGate'
+import PlanUpgradeBanner from '../../components/ui/PlanUpgradeBanner'
 import type { TaxType, InvoiceSummary } from '../../types/invoice.types'
 
 function rateToTaxType(_rate: number): TaxType { return 'IVA' }
@@ -742,9 +744,11 @@ export default function InvoiceCreatePage() {
         </div>
 
         {createInvoice.error && (
-          <p className="text-[13px] text-error bg-error-container rounded-xl px-3.5 py-2.5">
-            Error al guardar la factura. Verifica que el servidor esté activo.
-          </p>
+          isPlanUpgradeError(createInvoice.error)
+            ? <PlanUpgradeBanner message={planErrorMessage(createInvoice.error)} />
+            : <p className="text-[13px] text-error bg-error-container rounded-xl px-3.5 py-2.5">
+                Error al guardar la factura. Verifica que el servidor esté activo.
+              </p>
         )}
       </form>
 
@@ -764,8 +768,10 @@ export default function InvoiceCreatePage() {
             disabled={createInvoice.isPending || (isRectifying && !originalInvoice)}
             className="flex items-center gap-2 bg-primary text-white font-semibold px-6 py-2.5 rounded-full text-sm hover:brightness-110 transition-all disabled:opacity-60"
           >
-            {createInvoice.isPending ? 'Guardando...' : 'Guardar borrador'}
-            <Icon name="arrow_forward" size={16} className="text-white" />
+            {createInvoice.isPending
+              ? <><Loader2 className="h-4 w-4 animate-spin" /> Guardando...</>
+              : <>Guardar borrador <Icon name="arrow_forward" size={16} className="text-white" /></>
+            }
           </button>
         </div>
       </div>

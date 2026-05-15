@@ -9,6 +9,8 @@ import { invoicesApi } from '../../api/invoices'
 import { useAuthStore } from '../../store/authStore'
 import { formatEuro, formatDate } from '../../utils/formatters'
 import { exportInvoicePdf } from '../../utils/pdfExport'
+import { isPlanUpgradeError, planErrorMessage } from '../../utils/planGate'
+import PlanUpgradeBanner from '../../components/ui/PlanUpgradeBanner'
 import type { InvoiceDetail, InvoiceStatus } from '../../types/invoice.types'
 
 const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: string }> = {
@@ -264,9 +266,11 @@ export default function InvoiceDetailPage() {
 
       {/* Error messages */}
       {issue.error && (
-        <div className="mb-4 px-4 py-3 rounded-xl bg-error-container text-error text-[13px]">
-          Error al emitir la factura. Comprueba que el servidor esté activo.
-        </div>
+        isPlanUpgradeError(issue.error)
+          ? <PlanUpgradeBanner message={planErrorMessage(issue.error)} className="mb-5" />
+          : <div className="mb-4 px-4 py-3 rounded-xl bg-error-container text-error text-[13px]">
+              Error al emitir la factura. Comprueba que el servidor esté activo.
+            </div>
       )}
       {submit.error && (
         <div className="mb-4 px-4 py-3 rounded-xl bg-error-container text-error text-[13px]">

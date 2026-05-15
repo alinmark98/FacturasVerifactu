@@ -16,6 +16,8 @@ import {
   useInvoiceStatusAnalytics,
   useCustomerAnalytics,
 } from '../../hooks/useAnalytics'
+import { isPlanForbiddenError } from '../../utils/planGate'
+import PlanUpgradeBanner from '../../components/ui/PlanUpgradeBanner'
 import type { VatBreakdownDto } from '../../api/analytics'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -37,6 +39,8 @@ const STATUS_COLORS: Record<string, string> = {
   Submitted: '#a855f7',
   Rejected:  '#ef4444',
   Cancelled: '#9ca3af',
+  Voided:    '#dc2626',
+  Rectified: '#94a3b8',
   Draft:     '#d1d5db',
 }
 
@@ -46,6 +50,8 @@ const STATUS_LABELS: Record<string, string> = {
   Submitted: 'En AEAT',
   Rejected:  'Rechazadas',
   Cancelled: 'Anuladas',
+  Voided:    'Anuladas (AEAT)',
+  Rectified: 'Rectificadas',
   Draft:     'Borradores',
 }
 
@@ -132,7 +138,11 @@ function SectionCard({ title, children, className }: { title?: string; children:
 // ── Revenue Tab ───────────────────────────────────────────────────────────────
 
 function RevenueTab({ year, granularity }: { year: number; granularity: 'monthly' | 'quarterly' }) {
-  const { data, isLoading } = useRevenueAnalytics(year, granularity)
+  const { data, isLoading, error } = useRevenueAnalytics(year, granularity)
+
+  if (isPlanForbiddenError(error)) return (
+    <PlanUpgradeBanner message="El análisis de ingresos requiere el plan Growth o superior." />
+  )
 
   const chartData = (data?.periods ?? []).map(p => ({
     name:    periodLabel(p.period),
@@ -224,7 +234,11 @@ function RevenueTab({ year, granularity }: { year: number; granularity: 'monthly
 // ── Tax Tab ───────────────────────────────────────────────────────────────────
 
 function TaxTab({ year, quarter }: { year: number; quarter: number }) {
-  const { data, isLoading } = useTaxEstimation(year, quarter)
+  const { data, isLoading, error } = useTaxEstimation(year, quarter)
+
+  if (isPlanForbiddenError(error)) return (
+    <PlanUpgradeBanner message="El análisis fiscal requiere el plan Growth o superior." />
+  )
 
   if (isLoading) return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -386,7 +400,11 @@ function Row({
 function InvoicesTab({ year }: { year: number }) {
   const dateFrom = `${year}-01-01T00:00:00Z`
   const dateTo   = `${year}-12-31T23:59:59Z`
-  const { data, isLoading } = useInvoiceStatusAnalytics(dateFrom, dateTo)
+  const { data, isLoading, error } = useInvoiceStatusAnalytics(dateFrom, dateTo)
+
+  if (isPlanForbiddenError(error)) return (
+    <PlanUpgradeBanner message="El análisis de facturas requiere el plan Growth o superior." />
+  )
 
   const donutData = data
     ? [
@@ -494,7 +512,11 @@ function InvoicesTab({ year }: { year: number }) {
 function CustomersTab({ year }: { year: number }) {
   const dateFrom = `${year}-01-01T00:00:00Z`
   const dateTo   = `${year}-12-31T23:59:59Z`
-  const { data, isLoading } = useCustomerAnalytics(dateFrom, dateTo, 10)
+  const { data, isLoading, error } = useCustomerAnalytics(dateFrom, dateTo, 10)
+
+  if (isPlanForbiddenError(error)) return (
+    <PlanUpgradeBanner message="El análisis de clientes requiere el plan Growth o superior." />
+  )
 
   const chartData = (data?.topCustomers ?? []).map(c => ({
     name:    c.customerName.length > 18 ? c.customerName.slice(0, 16) + '…' : c.customerName,

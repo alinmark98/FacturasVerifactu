@@ -462,7 +462,9 @@ public sealed class IssuersController : ControllerBase
         i.ProvinceCode, i.CountryCode,
         i.Email, i.Phone, i.Iban, i.IsActive,
         !string.IsNullOrWhiteSpace(i.CertificateThumbprint),
-        i.CreatedAt);
+        i.CreatedAt,
+        i.Plan,
+        i.ComplianceMode);
 }
 
 // ── DTOs ─────────────────────────────────────────────────────────────────────
@@ -491,21 +493,23 @@ public record UpdateIssuerDto(
     string? Iban         = null);
 
 public record IssuerResponseDto(
-    Guid           Id,
-    string         TaxId,
-    string         Name,
-    string?        TradeName,
-    string         Address,
-    string         PostalCode,
-    string         City,
-    string         ProvinceCode,
-    string         CountryCode,
-    string         Email,
-    string?        Phone,
-    string?        Iban,
-    bool           IsActive,
-    bool           HasCertificate,
-    DateTimeOffset CreatedAt);
+    Guid                                   Id,
+    string                                 TaxId,
+    string                                 Name,
+    string?                                TradeName,
+    string                                 Address,
+    string                                 PostalCode,
+    string                                 City,
+    string                                 ProvinceCode,
+    string                                 CountryCode,
+    string                                 Email,
+    string?                                Phone,
+    string?                                Iban,
+    bool                                   IsActive,
+    bool                                   HasCertificate,
+    DateTimeOffset                         CreatedAt,
+    Facturas.Domain.Enums.SubscriptionPlan Plan,
+    Facturas.Domain.Enums.ComplianceMode   ComplianceMode);
 
 public record ConfigureCertificateDto(
     /// <summary>Base64-encoded PFX/PKCS#12 bytes (recommended — stored encrypted in DB).</summary>

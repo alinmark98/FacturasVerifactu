@@ -18,6 +18,10 @@ import {
   Users,
   Download,
   DatabaseZap,
+  CreditCard,
+  Check,
+  X,
+  Mail,
 } from 'lucide-react'
 import TeamTab from './TeamTab'
 import { Button } from '../../components/ui/Button'
@@ -59,6 +63,9 @@ type CertFormValues   = z.infer<typeof certSchema>
 
 // ── API types ─────────────────────────────────────────────────────────────────
 
+type SubscriptionPlan = 'Free' | 'Starter' | 'Growth' | 'Compliance'
+type ComplianceMode   = 'None' | 'LocalChain' | 'VeriFactu'
+
 interface IssuerResponse {
   id:             string
   taxId:          string
@@ -72,6 +79,8 @@ interface IssuerResponse {
   phone?:         string
   iban?:          string
   hasCertificate: boolean
+  plan:           SubscriptionPlan
+  complianceMode: ComplianceMode
 }
 
 interface CertificateStatus {
@@ -129,13 +138,14 @@ function daysUntil(iso?: string): number | null {
   return Math.floor(diff / (1000 * 60 * 60 * 24))
 }
 
-type Tab = 'empresa' | 'apariencia' | 'seguridad' | 'equipo'
+type Tab = 'empresa' | 'apariencia' | 'seguridad' | 'equipo' | 'plan'
 
 const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: 'empresa',    label: 'Empresa',    icon: Building2  },
   { id: 'apariencia', label: 'Apariencia', icon: Paintbrush },
   { id: 'seguridad',  label: 'Seguridad',  icon: Lock       },
   { id: 'equipo',     label: 'Equipo',     icon: Users      },
+  { id: 'plan',       label: 'Plan',       icon: CreditCard },
 ]
 
 // ── Main component ────────────────────────────────────────────────────────────
@@ -719,6 +729,137 @@ export default function TenantSettingsPage() {
 
       {/* ── Tab: Equipo ───────────────────────────────────────────────────────── */}
       {activeTab === 'equipo' && <TeamTab />}
+
+      {/* ── Tab: Plan ─────────────────────────────────────────────────────────── */}
+      {activeTab === 'plan' && <PlanTab issuer={issuer ?? null} />}
+    </div>
+  )
+}
+
+// ── Plan Tab ──────────────────────────────────────────────────────────────────
+
+const PLAN_META: Record<SubscriptionPlan, { label: string; color: string; ring: string; description: string }> = {
+  Free:       { label: 'Free',       color: 'bg-gray-100 text-gray-600',        ring: 'ring-gray-200',   description: 'Generación de documentos sin cuenta. Borradores temporales.' },
+  Starter:    { label: 'Starter',    color: 'bg-blue-100 text-blue-700',         ring: 'ring-blue-200',   description: 'Espacio de trabajo persistente con clientes, productos y series.' },
+  Growth:     { label: 'Growth',     color: 'bg-violet-100 text-violet-700',     ring: 'ring-violet-200', description: 'Todo Starter más analytics, equipo y cadena de hash local.' },
+  Compliance: { label: 'Compliance', color: 'bg-emerald-100 text-emerald-700',   ring: 'ring-emerald-200',description: 'Cumplimiento VeriFactu completo: AEAT, QR y registros fiscales.' },
+}
+
+const COMPLIANCE_META: Record<ComplianceMode, { label: string; color: string; description: string }> = {
+  None:       { label: 'Sin cadena de hash',    color: 'bg-gray-100 text-gray-600',      description: 'Emisión simple. Sin registro inmutable ni envío a AEAT.' },
+  LocalChain: { label: 'Cadena local',          color: 'bg-violet-100 text-violet-700',  description: 'Registro con hash SHA-256 encadenado. Sin envío a AEAT.' },
+  VeriFactu:  { label: 'VeriFactu completo',    color: 'bg-emerald-100 text-emerald-700',description: 'Hash encadenado + envío automático a AEAT (RD 1007/2023).' },
+}
+
+interface Feature { label: string; plans: SubscriptionPlan[] }
+
+const FEATURES: Feature[] = [
+  { label: 'Guardar borradores',              plans: ['Free', 'Starter', 'Growth', 'Compliance'] },
+  { label: 'Emitir facturas oficiales',       plans: ['Starter', 'Growth', 'Compliance'] },
+  { label: 'Clientes y productos',            plans: ['Starter', 'Growth', 'Compliance'] },
+  { label: 'Equipo (múltiples usuarios)',     plans: ['Growth', 'Compliance'] },
+  { label: 'Analytics y reporting',          plans: ['Growth', 'Compliance'] },
+  { label: 'Cadena de hash local',            plans: ['Growth', 'Compliance'] },
+  { label: 'Envío a AEAT (VeriFactu)',        plans: ['Compliance'] },
+  { label: 'Código QR VeriFactu',             plans: ['Compliance'] },
+]
+
+const PLAN_ORDER: SubscriptionPlan[] = ['Free', 'Starter', 'Growth', 'Compliance']
+
+function PlanTab({ issuer }: { issuer: IssuerResponse | null }) {
+  if (!issuer) {
+    return <div className="animate-pulse h-64 bg-surface-container rounded-2xl" />
+  }
+
+  const plan       = issuer.plan       ?? 'Free'
+  const compliance = issuer.complianceMode ?? 'None'
+  const planMeta   = PLAN_META[plan]
+  const compMeta   = COMPLIANCE_META[compliance]
+
+  return (
+    <div className="space-y-6 max-w-2xl">
+
+      {/* Current plan card */}
+      <div className={`rounded-2xl border-2 ${planMeta.ring} bg-surface-container-lowest p-6 ring-2`}>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant mb-1.5">Plan actual</p>
+            <div className="flex items-center gap-2 mb-2">
+              <span className={`inline-flex items-center px-3 py-1 rounded-full text-[13px] font-bold ${planMeta.color}`}>
+                {planMeta.label}
+              </span>
+            </div>
+            <p className="text-[13px] text-on-surface-variant">{planMeta.description}</p>
+          </div>
+          <CreditCard className="h-8 w-8 text-outline-variant shrink-0" />
+        </div>
+
+        {/* Compliance mode */}
+        <div className="mt-4 pt-4 border-t border-outline-variant/10 flex items-center gap-3">
+          <span className="text-[12px] text-on-surface-variant">Modo de compliance:</span>
+          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-medium ${compMeta.color}`}>
+            {compMeta.label}
+          </span>
+          <span className="text-[11px] text-on-surface-variant hidden sm:inline">{compMeta.description}</span>
+        </div>
+      </div>
+
+      {/* Feature matrix */}
+      <div className="rounded-2xl border border-outline-variant/10 bg-surface-container-lowest overflow-hidden">
+        <div className="px-6 py-4 border-b border-outline-variant/10">
+          <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">Comparativa de planes</p>
+        </div>
+        <table className="w-full">
+          <thead>
+            <tr className="border-b border-outline-variant/10">
+              <th className="text-left px-6 py-3 text-[11px] font-semibold text-on-surface-variant uppercase tracking-wide w-1/2">Función</th>
+              {PLAN_ORDER.map((p) => (
+                <th key={p} className={`text-center px-3 py-3 text-[11px] font-semibold uppercase tracking-wide ${p === plan ? 'text-primary' : 'text-on-surface-variant'}`}>
+                  {p}
+                  {p === plan && <span className="block text-[9px] normal-case tracking-normal font-normal opacity-70">actual</span>}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-outline-variant/5">
+            {FEATURES.map((feat) => (
+              <tr key={feat.label} className="hover:bg-surface-container/40 transition-colors">
+                <td className="px-6 py-3 text-[13px] text-on-surface">{feat.label}</td>
+                {PLAN_ORDER.map((p) => {
+                  const included = feat.plans.includes(p)
+                  const isCurrent = p === plan
+                  return (
+                    <td key={p} className={`text-center px-3 py-3 ${isCurrent ? 'bg-primary/[0.04]' : ''}`}>
+                      {included
+                        ? <Check className={`h-4 w-4 mx-auto ${isCurrent ? 'text-primary' : 'text-emerald-500'}`} />
+                        : <X className="h-4 w-4 mx-auto text-outline-variant/40" />
+                      }
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Upgrade CTA */}
+      {plan !== 'Compliance' && (
+        <div className="rounded-2xl border border-outline-variant/10 bg-surface-container-lowest p-6 flex items-start gap-4">
+          <Mail className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+          <div>
+            <p className="text-[13px] font-semibold text-on-surface mb-1">¿Quieres cambiar de plan?</p>
+            <p className="text-[13px] text-on-surface-variant">
+              Los cambios de plan son gestionados por el equipo de Facturas.
+              Escríbenos a{' '}
+              <a href="mailto:soporte@facturas.app" className="text-primary underline underline-offset-2">
+                soporte@facturas.app
+              </a>
+              {' '}y te ayudamos en menos de 24 horas.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

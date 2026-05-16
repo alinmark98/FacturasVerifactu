@@ -22,7 +22,15 @@ public enum InvoiceStatus
     /// Soft-deleted draft. The document was discarded before issuance.
     /// No invoice number was ever assigned; no VeriFactu record exists.
     /// Hidden from workspace views but retained for audit trail integrity.
-    /// ONLY reachable from Draft — issued documents cannot be voided.
+    /// ONLY reachable from Draft or Proforma — issued documents cannot be voided.
     /// </summary>
-    Voided = 7
+    Voided = 7,
+
+    /// <summary>
+    /// Promoted from Draft. Shared with the customer as a preview / reference document.
+    /// Still editable; no invoice number assigned; no VeriFactu record created.
+    /// NOT a fiscally valid invoice — it has no legal standing before the AEAT.
+    /// Can transition to Issued (fiscal emission) or Voided (discard).
+    /// </summary>
+    Proforma = 8
 }

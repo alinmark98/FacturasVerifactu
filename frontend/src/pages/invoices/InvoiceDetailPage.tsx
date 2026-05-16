@@ -4,7 +4,7 @@ import { motion } from 'framer-motion'
 import { Send, ShieldCheck, XCircle, Download, RotateCcw, FileDown, FileSpreadsheet } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
-import { useInvoice, useIssueInvoice, useSubmitInvoice, useCancelInvoice } from '../../hooks/useInvoices'
+import { useInvoice, useIssueInvoice, useSubmitInvoice, useCancelInvoice, usePromoteToProforma } from '../../hooks/useInvoices'
 import { invoicesApi } from '../../api/invoices'
 import { useAuthStore } from '../../store/authStore'
 import { formatEuro, formatDate } from '../../utils/formatters'
@@ -15,6 +15,7 @@ import type { InvoiceDetail, InvoiceStatus } from '../../types/invoice.types'
 
 const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: string }> = {
   Draft:     { label: 'Borrador',          bg: 'bg-surface-container-high',          text: 'text-on-surface-variant' },
+  Proforma:  { label: 'Proforma',          bg: 'bg-secondary-fixed',                 text: 'text-on-secondary-fixed-variant' },
   Issued:    { label: 'Emitida',           bg: 'bg-tertiary-fixed',                  text: 'text-on-tertiary-fixed-variant' },
   Submitted: { label: 'Enviada a AEAT',    bg: 'bg-primary-fixed',                   text: 'text-on-primary-fixed-variant' },
   Accepted:  { label: 'Aceptada por AEAT', bg: 'bg-primary-fixed',                   text: 'text-on-primary-fixed-variant' },
@@ -99,9 +100,10 @@ export default function InvoiceDetailPage() {
   const issuerId   = useAuthStore((s) => s.user?.tenantId ?? '')
   const issuerName = useAuthStore((s) => s.user?.tenantName ?? '')
   const { data: invoice, isLoading } = useInvoice(id!)
-  const issue  = useIssueInvoice()
-  const submit = useSubmitInvoice()
-  const cancel = useCancelInvoice()
+  const issue   = useIssueInvoice()
+  const submit  = useSubmitInvoice()
+  const cancel  = useCancelInvoice()
+  const proforma = usePromoteToProforma()
   const [showRectifyInfo, setShowRectifyInfo] = useState(false)
 
   const downloadXml = async () => {
@@ -201,6 +203,17 @@ export default function InvoiceDetailPage() {
                 </span>
               </button>
               <button
+                onClick={() => proforma.mutate(invoice.id)}
+                disabled={proforma.isPending}
+                className="h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
+                title="Convertir a proforma — documento de previsualización sin validez fiscal"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Icon name="description" size={16} />
+                  Proforma
+                </span>
+              </button>
+              <button
                 onClick={() => issue.mutate(invoice.id)}
                 disabled={issue.isPending}
                 className="h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
@@ -208,6 +221,32 @@ export default function InvoiceDetailPage() {
                 <span className="flex items-center gap-1.5">
                   <Send className="h-4 w-4" />
                   Emitir
+                </span>
+              </button>
+            </>
+          )}
+
+          {/* Proforma actions */}
+          {invoice.status === 'Proforma' && (
+            <>
+              <button
+                onClick={() => cancel.mutate({ id: invoice.id, reason: 'Proforma descartada por el usuario' })}
+                disabled={cancel.isPending}
+                className="h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
+              >
+                <span className="flex items-center gap-1.5">
+                  <XCircle className="h-4 w-4" />
+                  Descartar
+                </span>
+              </button>
+              <button
+                onClick={() => issue.mutate(invoice.id)}
+                disabled={issue.isPending}
+                className="h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Send className="h-4 w-4" />
+                  Emitir factura
                 </span>
               </button>
             </>
@@ -263,6 +302,22 @@ export default function InvoiceDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Proforma info banner */}
+      {invoice.status === 'Proforma' && (
+        <div className="mb-5 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
+          <div className="flex items-start gap-3">
+            <Icon name="info" size={20} className="text-amber-600 mt-0.5 shrink-0" />
+            <div>
+              <p className="text-[13px] font-semibold text-amber-800 mb-1">Documento proforma — sin validez fiscal</p>
+              <p className="text-[12px] text-amber-700">
+                Esta proforma es un documento informativo para el cliente. No está registrada en la AEAT ni tiene número oficial.
+                Cuando el cliente confirme, usa <strong>Emitir factura</strong> para generar la factura fiscal definitiva.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Error messages */}
       {issue.error && (

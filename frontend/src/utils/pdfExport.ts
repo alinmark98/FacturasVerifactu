@@ -514,7 +514,8 @@ async function buildPdfAsync(config: PdfConfig): Promise<any> {
 
 export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string): Promise<void> {
   try {
-    const isDraft = invoice.status === 'Draft'
+    const isDraft    = invoice.status === 'Draft'
+    const isProforma = invoice.status === 'Proforma'
     const [profileResult, logoResult, qrResult] = await Promise.all([
       issuerApi.getProfile(issuerId),
       issuerApi.getLogo(issuerId).catch(() => ({ logoBase64: null })),
@@ -524,13 +525,19 @@ export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string)
     ])
 
     const doc = await buildPdfAsync({
-      title:               isDraft ? 'BORRADOR' : (INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA'),
-      typeDesc:            isDraft ? 'Borrador'  : (INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura'),
-      typeCode:            isDraft ? ''           : invoice.invoiceType,
+      title:               isDraft    ? 'BORRADOR'
+                         : isProforma ? 'PROFORMA'
+                         :               INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA',
+      typeDesc:            isDraft    ? 'Borrador'
+                         : isProforma ? 'Proforma'
+                         :               INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura',
+      typeCode:            (isDraft || isProforma) ? '' : invoice.invoiceType,
       fullNumber:          invoice.invoiceNumber
                              ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
-                             : 'BORRADOR',
-      disclaimerBanner:    isDraft ? '⚠  BORRADOR — Documento no emitido. No tiene validez fiscal.' : undefined,
+                             : isDraft ? 'BORRADOR' : 'PROFORMA',
+      disclaimerBanner:    isDraft    ? '⚠  BORRADOR — Documento no emitido. No tiene validez fiscal.'
+                         : isProforma ? '⚠  PROFORMA — Documento informativo. No tiene validez fiscal oficial.'
+                         :               undefined,
       issueDate:           invoice.issueDate,
       extraDate:           invoice.operationDate
                              ? { label: 'Operación', value: invoice.operationDate }
@@ -563,7 +570,8 @@ export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string)
 }
 
 export async function buildInvoicePdfBlob(invoice: InvoiceDetail, issuerId: string): Promise<Blob> {
-  const isDraft = invoice.status === 'Draft'
+  const isDraft    = invoice.status === 'Draft'
+  const isProforma = invoice.status === 'Proforma'
   const [profileResult, logoResult, qrResult] = await Promise.all([
     issuerApi.getProfile(issuerId),
     issuerApi.getLogo(issuerId).catch(() => ({ logoBase64: null })),
@@ -573,13 +581,19 @@ export async function buildInvoicePdfBlob(invoice: InvoiceDetail, issuerId: stri
   ])
 
   const doc = await buildPdfAsync({
-    title:               isDraft ? 'BORRADOR' : (INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA'),
-    typeDesc:            isDraft ? 'Borrador'  : (INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura'),
-    typeCode:            isDraft ? ''           : invoice.invoiceType,
+    title:               isDraft    ? 'BORRADOR'
+                       : isProforma ? 'PROFORMA'
+                       :               INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA',
+    typeDesc:            isDraft    ? 'Borrador'
+                       : isProforma ? 'Proforma'
+                       :               INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura',
+    typeCode:            (isDraft || isProforma) ? '' : invoice.invoiceType,
     fullNumber:          invoice.invoiceNumber
                            ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
-                           : 'BORRADOR',
-    disclaimerBanner:    isDraft ? '⚠  BORRADOR — Documento no emitido. No tiene validez fiscal.' : undefined,
+                           : isDraft ? 'BORRADOR' : 'PROFORMA',
+    disclaimerBanner:    isDraft    ? '⚠  BORRADOR — Documento no emitido. No tiene validez fiscal.'
+                       : isProforma ? '⚠  PROFORMA — Documento informativo. No tiene validez fiscal oficial.'
+                       :               undefined,
     issueDate:           invoice.issueDate,
     extraDate:           invoice.operationDate
                            ? { label: 'Operación', value: invoice.operationDate }

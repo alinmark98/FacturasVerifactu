@@ -2,6 +2,7 @@ using Facturas.Application.Commands.CancelInvoice;
 using Facturas.Application.Commands.CreateInvoice;
 using Facturas.Application.Commands.DuplicateInvoice;
 using Facturas.Application.Commands.IssueInvoice;
+using Facturas.Application.Commands.PromoteToProforma;
 using Facturas.Application.Commands.SubmitInvoiceToAEAT;
 using Facturas.Application.Commands.UpdateInvoice;
 using Facturas.Application.Commands.VoidInvoice;
@@ -204,7 +205,24 @@ public sealed class InvoicesController : ControllerBase
         return CreatedAtAction(nameof(GetById), new { id = result.Id }, result);
     }
 
-    /// <summary>Transitions a Draft invoice to Issued and creates its VeriFactu Alta record.</summary>
+    /// <summary>Promotes a Draft invoice to Proforma (non-fiscal preview, still editable).</summary>
+    [HttpPost("{id:guid}/promote-to-proforma")]
+    [SwaggerOperation(Summary = "Promote a draft to Proforma (non-fiscal preview document)")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> PromoteToProforma(Guid id, CancellationToken ct)
+    {
+        var invoice = await _invoiceRepo.GetByIdAsync(id, ct);
+        if (invoice is null) return NotFound();
+        if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
+
+        var command = new PromoteToProformaCommand(id, GetUserId(), GetUserEmail(), GetIpAddress());
+        await _mediator.Send(command, ct);
+        return NoContent();
+    }
+
+    /// <summary>Transitions a Draft or Proforma invoice to Issued and creates its VeriFactu Alta record.</summary>
     [HttpPost("{id:guid}/issue")]
     [SwaggerOperation(Summary = "Issue a draft invoice (creates VeriFactu ledger record)")]
     [ProducesResponseType(typeof(IssueInvoiceResult), StatusCodes.Status200OK)]

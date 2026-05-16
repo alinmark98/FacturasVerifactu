@@ -182,9 +182,9 @@ public sealed class Invoice : BaseEntity
         string? rectificationReason = null,
         RectificationMethod? rectificationMethod = null)
     {
-        if (Status != InvoiceStatus.Draft)
+        if (Status is not InvoiceStatus.Draft and not InvoiceStatus.Proforma)
             throw new DomainException("INVOICE_NOT_EDITABLE",
-                $"Only Draft invoices can be edited. Current status: '{Status}'.");
+                $"Only Draft or Proforma invoices can be edited. Current status: '{Status}'.");
         if (customerId == Guid.Empty)
             throw new DomainException("INVOICE_CUSTOMERID_REQUIRED", "CustomerId is required.");
 
@@ -230,19 +230,33 @@ public sealed class Invoice : BaseEntity
     /// </summary>
     public void MarkAsVoided()
     {
-        if (Status != InvoiceStatus.Draft)
+        if (Status is not InvoiceStatus.Draft and not InvoiceStatus.Proforma)
             throw new DomainException("INVOICE_VOID_FORBIDDEN",
-                $"Only Draft invoices can be voided. Current status: '{Status}'. " +
+                $"Only Draft or Proforma invoices can be voided. Current status: '{Status}'. " +
                 "To cancel an issued invoice, use the Cancel endpoint (which creates a VeriFactu Anulacion record).");
         Status = InvoiceStatus.Voided;
     }
 
     // ── State transitions ─────────────────────────────────────────────────────
-    public void MarkAsIssued()
+
+    /// <summary>
+    /// Promotes a Draft to Proforma — a non-fiscal preview document shared with the customer.
+    /// Still editable; no number assigned; no VeriFactu record created.
+    /// The proforma has no legal standing before the AEAT.
+    /// </summary>
+    public void MarkAsProforma()
     {
         if (Status != InvoiceStatus.Draft)
             throw new DomainException("INVOICE_INVALID_TRANSITION",
-                $"Cannot issue an invoice in status '{Status}'.");
+                $"Only Draft invoices can be promoted to Proforma. Current status: '{Status}'.");
+        Status = InvoiceStatus.Proforma;
+    }
+
+    public void MarkAsIssued()
+    {
+        if (Status is not InvoiceStatus.Draft and not InvoiceStatus.Proforma)
+            throw new DomainException("INVOICE_INVALID_TRANSITION",
+                $"Cannot issue an invoice in status '{Status}'. Expected Draft or Proforma.");
         Status = InvoiceStatus.Issued;
     }
 
@@ -297,9 +311,9 @@ public sealed class Invoice : BaseEntity
     /// </summary>
     public void AssignNumber(string invoiceNumber)
     {
-        if (Status != InvoiceStatus.Draft)
+        if (Status is not InvoiceStatus.Draft and not InvoiceStatus.Proforma)
             throw new DomainException("INVOICE_INVALID_TRANSITION",
-                "Invoice number can only be assigned to a Draft invoice.");
+                "Invoice number can only be assigned to a Draft or Proforma invoice.");
         if (string.IsNullOrWhiteSpace(invoiceNumber))
             throw new DomainException("INVOICE_NUMBER_REQUIRED", "Invoice number is required.");
         if (InvoiceNumber is not null)

@@ -59,6 +59,10 @@ export const invoicesApi = {
     return data
   },
 
+  promoteToProforma: async (id: string): Promise<void> => {
+    await apiClient.post(`/invoices/${id}/promote-to-proforma`)
+  },
+
   issue: async (id: string): Promise<{ invoiceId: string; contentHash: string; issuedAt: string }> => {
     const { data } = await apiClient.post(`/invoices/${id}/issue`)
     return data

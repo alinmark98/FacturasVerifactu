@@ -44,6 +44,17 @@ export function useCreateInvoice() {
   })
 }
 
+export function usePromoteToProforma() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => invoicesApi.promoteToProforma(id),
+    onSuccess: (_, id) => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.detail(id) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.all })
+    },
+  })
+}
+
 export function useIssueInvoice() {
   const queryClient = useQueryClient()
   return useMutation({

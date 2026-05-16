@@ -15,6 +15,7 @@ function getGreeting() {
 
 const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: string }> = {
   Draft:     { label: 'Borrador',   bg: 'bg-surface-container-high',  text: 'text-on-surface-variant' },
+  Proforma:  { label: 'Proforma',   bg: 'bg-secondary-fixed',          text: 'text-on-secondary-fixed-variant' },
   Issued:    { label: 'Emitida',    bg: 'bg-tertiary-fixed',           text: 'text-on-tertiary-fixed-variant' },
   Submitted: { label: 'En AEAT',    bg: 'bg-secondary-fixed',          text: 'text-on-secondary-fixed-variant' },
   Accepted:  { label: 'Aceptada',   bg: 'bg-primary-fixed',            text: 'text-on-primary-fixed-variant' },

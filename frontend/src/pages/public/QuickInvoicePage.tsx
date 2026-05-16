@@ -767,17 +767,42 @@ export default function QuickInvoicePage() {
                 </AnimatePresence>
               </Card>
 
+              {/* Guest → cuenta funnel */}
+              {view === 'preview' && (
+                <div className="rounded-xl border border-primary/25 bg-gradient-to-br from-primary/5 to-primary/10 p-4 space-y-3">
+                  <div>
+                    <p className="text-[13px] font-bold text-on-surface mb-0.5">
+                      Guarda tus facturas y clientes
+                    </p>
+                    <p className="text-[12px] text-on-surface-variant leading-relaxed">
+                      Con una cuenta gratuita puedes guardar borradores, gestionar clientes y emitir facturas oficiales con VeriFactu.
+                    </p>
+                  </div>
+                  <Link
+                    to={`/register?name=${encodeURIComponent(form.issuerName)}&taxId=${encodeURIComponent(form.issuerTaxId)}&email=${encodeURIComponent(form.issuerEmail)}`}
+                    className="flex items-center justify-center gap-2 w-full bg-primary text-white font-semibold py-2.5 rounded-lg text-[13px] hover:brightness-110 transition-all"
+                  >
+                    Crear cuenta gratuita
+                  </Link>
+                  <p className="text-[11px] text-on-surface-variant text-center">
+                    Sin tarjeta · Plan Starter gratis
+                  </p>
+                </div>
+              )}
+
               {/* Compliance upsell */}
-              <div className="bg-primary-fixed/40 border border-primary/20 rounded-xl p-4">
-                <p className="text-[12px] font-semibold text-on-surface mb-1">¿Necesitas VeriFactu?</p>
-                <p className="text-[12px] text-on-surface-variant leading-relaxed">
-                  Este documento no está registrado en la AEAT. Activa el{' '}
-                  <Link to="/register" className="underline font-semibold text-primary">
-                    Plan Compliance
-                  </Link>{' '}
-                  para hash chain, QR fiscal y trazabilidad oficial.
-                </p>
-              </div>
+              {view !== 'preview' && (
+                <div className="bg-primary-fixed/40 border border-primary/20 rounded-xl p-4">
+                  <p className="text-[12px] font-semibold text-on-surface mb-1">¿Necesitas VeriFactu?</p>
+                  <p className="text-[12px] text-on-surface-variant leading-relaxed">
+                    Este documento no está registrado en la AEAT. Activa el{' '}
+                    <Link to="/register" className="underline font-semibold text-primary">
+                      Plan Compliance
+                    </Link>{' '}
+                    para hash chain, QR fiscal y trazabilidad oficial.
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 

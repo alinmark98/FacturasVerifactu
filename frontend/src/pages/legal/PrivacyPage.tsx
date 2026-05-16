@@ -1,11 +1,13 @@
-import { Link } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 
 export default function PrivacyPage() {
+  const navigate = useNavigate()
+
   return (
     <div className="min-h-screen bg-[#F5F5F7] py-12 px-6">
       <div className="max-w-3xl mx-auto">
         <div className="mb-8">
-          <Link to="/register" className="text-sm text-primary font-semibold hover:underline">← Volver al registro</Link>
+          <button onClick={() => navigate(-1)} className="text-sm text-primary font-semibold hover:underline">← Volver</button>
         </div>
 
         <div className="bg-white rounded-2xl p-10 shadow-sm border border-outline-variant/10 space-y-8">

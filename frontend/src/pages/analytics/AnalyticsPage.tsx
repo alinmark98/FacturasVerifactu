@@ -42,6 +42,7 @@ const STATUS_COLORS: Record<string, string> = {
   Voided:    '#dc2626',
   Rectified: '#94a3b8',
   Draft:     '#d1d5db',
+  Proforma:  '#f59e0b',
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -53,6 +54,7 @@ const STATUS_LABELS: Record<string, string> = {
   Voided:    'Anuladas (AEAT)',
   Rectified: 'Rectificadas',
   Draft:     'Borradores',
+  Proforma:  'Proformas',
 }
 
 const VAT_COLORS: Record<number, string> = {

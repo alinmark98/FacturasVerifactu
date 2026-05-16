@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -32,19 +32,37 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>
 
 export default function RegisterPage() {
-  const navigate = useNavigate()
-  const login    = useAuthStore((s) => s.login)
-  const [apiError, setApiError] = useState<string | null>(null)
-  const [step, setStep] = useState<1 | 2>(1)
+  const navigate       = useNavigate()
+  const login          = useAuthStore((s) => s.login)
+  const [searchParams] = useSearchParams()
+  const [apiError, setApiError]     = useState<string | null>(null)
   const [showPassword, setShowPassword] = useState(false)
-  const [showConfirm, setShowConfirm] = useState(false)
+  const [showConfirm, setShowConfirm]   = useState(false)
+
+  // Pre-fill from guest funnel: /register?name=...&taxId=...&email=...
+  const fromFunnel = {
+    name:  searchParams.get('name')  ?? '',
+    taxId: searchParams.get('taxId') ?? '',
+    email: searchParams.get('email') ?? '',
+  }
+  const hasFunnelData = !!(fromFunnel.name || fromFunnel.taxId || fromFunnel.email)
+
+  // Start on step 2 if company data already arrived from funnel
+  const [step, setStep] = useState<1 | 2>(hasFunnelData ? 2 : 1)
 
   const {
     register,
     handleSubmit,
     trigger,
     formState: { errors, isSubmitting },
-  } = useForm<FormValues>({ resolver: zodResolver(schema) })
+  } = useForm<FormValues>({
+    resolver: zodResolver(schema),
+    defaultValues: {
+      name:  fromFunnel.name,
+      taxId: fromFunnel.taxId,
+      email: fromFunnel.email,
+    },
+  })
 
   const goToStep2 = async () => {
     const ok = await trigger(['email', 'password', 'confirmPassword', 'acceptsPrivacyPolicy'])
@@ -94,7 +112,9 @@ export default function RegisterPage() {
           </div>
           <div className="space-y-1">
             <h1 className="text-[26px] font-semibold tracking-tight text-on-surface">Crear cuenta</h1>
-            <p className="text-on-surface-variant text-sm font-medium">Empieza a facturar en minutos</p>
+            <p className="text-on-surface-variant text-sm font-medium">
+              {hasFunnelData ? 'Tus datos de emisor están pre-rellenados' : 'Empieza a facturar en minutos'}
+            </p>
           </div>
         </div>
 

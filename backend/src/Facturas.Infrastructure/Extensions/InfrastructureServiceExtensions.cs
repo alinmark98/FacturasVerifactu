@@ -53,7 +53,9 @@ public static class InfrastructureServiceExtensions
         services.AddScoped<IUnitOfWork, UnitOfWork>();
 
         // ── Guest document generation (stateless, no DB) ──────────────────────
-        services.AddScoped<IPdfService, PdfService>();
+        // IPdfService / PdfService kept for potential future server-side PDF use.
+        // Guest PDF is currently generated client-side (pdfExport.ts) so this
+        // registration is intentionally inactive — GuestDocumentService only returns XML.
         services.AddScoped<IGuestDocumentService, GuestDocumentService>();
 
         // ── Feature gating ────────────────────────────────────────────────────

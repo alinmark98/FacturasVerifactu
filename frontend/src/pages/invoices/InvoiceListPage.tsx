@@ -18,6 +18,7 @@ const PAGE_SIZE = 50
 const STATUS_OPTIONS = [
   { value: '',           label: 'Todas'      },
   { value: 'Draft',      label: 'Borrador'   },
+  { value: 'Proforma',   label: 'Proforma'   },
   { value: 'Issued',     label: 'Emitida'    },
   { value: 'Submitted',  label: 'En AEAT'    },
   { value: 'Accepted',   label: 'Aceptada'   },

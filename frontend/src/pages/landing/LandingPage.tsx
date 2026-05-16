@@ -121,7 +121,9 @@ function Section({ children, className = '' }: { children: React.ReactNode; clas
 
 export default function LandingPage() {
   const [scrolled, setScrolled] = useState(false)
-  const demoRef  = useRef<HTMLElement>(null)
+  const demoRef   = useRef<HTMLElement>(null)
+  const planesRef = useRef<HTMLElement>(null)
+  const pasosRef  = useRef<HTMLElement>(null)
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20)
@@ -129,8 +131,8 @@ export default function LandingPage() {
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
 
-  const scrollToDemo = () =>
-    demoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const scrollTo = (ref: React.RefObject<HTMLElement>) => () =>
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
   return (
     <div className="min-h-screen bg-background text-on-surface antialiased">
@@ -149,9 +151,9 @@ export default function LandingPage() {
               facturas<span className="text-on-surface-variant font-normal">.app</span>
             </span>
             <div className="hidden md:flex gap-7 text-[14px]">
-              <button onClick={scrollToDemo} className="text-on-surface-variant hover:text-primary transition-colors font-medium">Demo</button>
-              <a href="#planes" className="text-on-surface-variant hover:text-primary transition-colors font-medium">Planes</a>
-              <a href="#pasos"  className="text-on-surface-variant hover:text-primary transition-colors font-medium">Cómo funciona</a>
+              <button onClick={scrollTo(demoRef)}   className="text-on-surface-variant hover:text-primary transition-colors font-medium">Demo</button>
+              <button onClick={scrollTo(planesRef)} className="text-on-surface-variant hover:text-primary transition-colors font-medium">Planes</button>
+              <button onClick={scrollTo(pasosRef)}  className="text-on-surface-variant hover:text-primary transition-colors font-medium">Cómo funciona</button>
             </div>
           </div>
           <div className="flex items-center gap-5">
@@ -201,7 +203,7 @@ export default function LandingPage() {
                 Crear factura gratis
               </Link>
               <button
-                onClick={scrollToDemo}
+                onClick={scrollTo(demoRef)}
                 className="border border-outline-variant text-on-surface px-8 py-3.5 rounded-lg font-bold text-[15px] hover:bg-surface-container transition-all active:scale-95"
               >
                 Ver demo
@@ -322,10 +324,10 @@ export default function LandingPage() {
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, margin: '-60px' }}
             transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-            className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-2xl overflow-hidden flex h-[600px]"
+            className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-2xl overflow-hidden flex h-[520px] md:h-[600px]"
           >
-            {/* Sidebar mockup */}
-            <aside className="w-60 bg-surface-container border-r border-outline-variant/20 p-5 flex flex-col gap-6 flex-shrink-0">
+            {/* Sidebar mockup — only visible on md+ */}
+            <aside className="hidden md:flex w-60 bg-surface-container border-r border-outline-variant/20 p-5 flex-col gap-6 flex-shrink-0">
               <span className="text-[15px] font-bold text-on-surface px-2 pt-1">
                 facturas<span className="text-on-surface-variant font-normal">.app</span>
               </span>
@@ -356,7 +358,7 @@ export default function LandingPage() {
             </aside>
 
             {/* Main content mockup */}
-            <div className="flex-1 p-8 bg-surface-container-lowest flex flex-col gap-6 overflow-hidden">
+            <div className="flex-1 p-4 md:p-8 bg-surface-container-lowest flex flex-col gap-4 md:gap-6 overflow-hidden min-w-0">
               {/* Header */}
               <div className="flex items-center justify-between">
                 <div>
@@ -370,7 +372,7 @@ export default function LandingPage() {
               </div>
 
               {/* KPI cards */}
-              <div className="grid grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {MOCK_STATS.map((s) => (
                   <div key={s.label} className="bg-surface-container-low rounded-2xl p-4 border border-outline-variant/10">
                     <p className="text-[9px] font-bold uppercase tracking-widest text-on-surface-variant mb-2">{s.label}</p>
@@ -420,7 +422,7 @@ export default function LandingPage() {
         </section>
 
         {/* ── Steps ───────────────────────────────────────────────────────── */}
-        <section id="pasos" className="py-20 bg-surface-container-lowest">
+        <section ref={pasosRef} className="py-20 bg-surface-container-lowest">
           <div className="max-w-[1280px] mx-auto px-6">
             <Section className="text-center mb-16">
               <motion.h2 variants={fadeUp} className="text-[2rem] font-semibold tracking-[-0.02em] text-on-surface mb-3">
@@ -453,7 +455,7 @@ export default function LandingPage() {
         </section>
 
         {/* ── Planes ──────────────────────────────────────────────────────── */}
-        <section id="planes" className="py-24 max-w-[1280px] mx-auto px-6">
+        <section ref={planesRef} className="py-24 max-w-[1280px] mx-auto px-6">
           <Section className="text-center mb-14">
             <motion.h2 variants={fadeUp} className="text-[2rem] font-semibold tracking-[-0.02em] text-on-surface mb-3">
               Un plan para cada etapa

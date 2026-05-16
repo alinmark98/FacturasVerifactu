@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Trash2, Download, FileDown, FilePlus } from 'lucide-react'
+import { Icon } from '../../components/ui/Icon'
 import { Input } from '../../components/ui/Input'
 import {
   generateGuestInvoice,
@@ -540,20 +541,20 @@ export default function QuickInvoicePage() {
 
                   {/* Líneas */}
                   <Card>
-                    <div className="flex items-center justify-between mb-5">
+                    <div className="flex items-center justify-between mb-6">
                       <SectionHeader title="Líneas" noMargin />
                       <button
                         onClick={addLine}
                         className="flex items-center gap-1.5 text-[13px] text-primary font-semibold hover:text-primary/80 transition-colors"
                       >
-                        <span className="text-[18px] leading-none">+</span>
+                        <Icon name="add" size={16} className="text-primary" />
                         Añadir línea
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-[1fr_60px_88px_64px_60px_60px_72px_28px] gap-1.5 mb-2 px-0.5">
-                      {['Descripción', 'Cant.', 'P. Unit.', 'IVA %', 'Dto. %', 'IRPF %', 'Total', ''].map(h => (
-                        <span key={h} className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">{h}</span>
+                    <div className="grid grid-cols-[1fr_72px_96px_80px_32px] gap-2 mb-2 px-0.5">
+                      {['Descripción', 'Cant.', 'Precio', 'IVA', ''].map(h => (
+                        <span key={h} className="text-[11px] text-on-surface-variant font-medium">{h}</span>
                       ))}
                     </div>
 
@@ -568,50 +569,116 @@ export default function QuickInvoicePage() {
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, height: 0 }}
                             transition={{ duration: 0.15 }}
-                            className="grid grid-cols-[1fr_60px_88px_64px_60px_60px_72px_28px] gap-1.5 items-start mb-2"
+                            className="mb-3"
                           >
-                            <div className="flex flex-col gap-0.5">
+                            {/* Main row */}
+                            <div className="grid grid-cols-[1fr_72px_96px_80px_32px] gap-2 items-start">
+                              <div className="flex flex-col gap-0.5">
+                                <input
+                                  value={l.description}
+                                  onChange={e => updateLine(l.id, 'description', e.target.value)}
+                                  placeholder="Descripción del servicio"
+                                  className={[
+                                    'h-12 w-full rounded-xl border bg-surface-container-lowest px-3 text-[13px] text-on-surface',
+                                    'placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 transition-all',
+                                    descError
+                                      ? 'border-red-300 focus:ring-red-500/20 focus:border-red-400'
+                                      : 'border-outline-variant/20 focus:ring-primary/20 focus:border-primary',
+                                  ].join(' ')}
+                                />
+                                {descError && (
+                                  <span className="text-[11px] text-red-600 leading-tight">{descError}</span>
+                                )}
+                              </div>
                               <input
-                                value={l.description}
-                                onChange={e => updateLine(l.id, 'description', e.target.value)}
-                                placeholder="Descripción del servicio"
-                                className={[
-                                  'h-10 w-full rounded-lg border bg-surface-container-lowest px-2.5 text-[13px] text-on-surface',
-                                  'placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 transition-all',
-                                  descError
-                                    ? 'border-red-300 focus:ring-red-500/20 focus:border-red-400'
-                                    : 'border-outline-variant/20 focus:ring-primary/20 focus:border-primary',
-                                ].join(' ')}
+                                type="number"
+                                value={l.quantity}
+                                onChange={e => updateLine(l.id, 'quantity', e.target.value)}
+                                placeholder="1"
+                                step="any"
+                                className="h-12 w-full rounded-xl border border-outline-variant/20 bg-surface-container-lowest px-2 text-[13px] text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
                               />
-                              {descError && (
-                                <span className="text-[11px] text-red-600 leading-tight">{descError}</span>
-                              )}
+                              <div className="relative">
+                                <input
+                                  type="number"
+                                  value={l.unitPrice}
+                                  onChange={e => updateLine(l.id, 'unitPrice', e.target.value)}
+                                  placeholder="0,00"
+                                  step="any"
+                                  className="h-12 w-full rounded-xl border border-outline-variant/20 bg-surface-container-lowest pl-3 pr-7 text-[13px] text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                                />
+                                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant/40 text-[12px] pointer-events-none">€</span>
+                              </div>
+                              <select
+                                value={l.taxRate}
+                                onChange={e => updateLine(l.id, 'taxRate', e.target.value)}
+                                className="h-12 w-full rounded-xl border border-outline-variant/20 bg-surface-container-lowest px-2 text-[13px] text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                              >
+                                {['0', '4', '10', '21'].map(r => <option key={r} value={r}>{r}%</option>)}
+                              </select>
+                              <button
+                                onClick={() => removeLine(l.id)}
+                                disabled={lines.length === 1}
+                                className="h-12 w-8 flex items-center justify-center rounded-xl text-on-surface-variant/30 hover:text-error hover:bg-error-container transition-colors disabled:opacity-20 disabled:cursor-not-allowed"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
-                            <LineNumInput id={l.id} field="quantity"       value={l.quantity}       onChange={updateLine} />
-                            <LineNumInput id={l.id} field="unitPrice"      value={l.unitPrice}      onChange={updateLine} placeholder="0,00" />
-                            <select
-                              value={l.taxRate}
-                              onChange={e => updateLine(l.id, 'taxRate', e.target.value)}
-                              className="h-10 w-full rounded-lg border border-outline-variant/20 bg-surface-container-lowest px-1.5 text-[13px] text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
-                            >
-                              {['0', '4', '10', '21'].map(r => <option key={r} value={r}>{r}%</option>)}
-                            </select>
-                            <LineNumInput id={l.id} field="discountRate"   value={l.discountRate}   onChange={updateLine} />
-                            <LineNumInput id={l.id} field="withholdingRate" value={l.withholdingRate} onChange={updateLine} />
-                            <span className="h-10 flex items-center text-[13px] font-semibold text-on-surface tabular-nums justify-end pr-1">
-                              {fmt(c.total)}
-                            </span>
-                            <button
-                              onClick={() => removeLine(l.id)}
-                              disabled={lines.length === 1}
-                              className="h-10 w-7 flex items-center justify-center rounded-lg text-on-surface-variant/30 hover:text-error hover:bg-error-container transition-colors disabled:opacity-20 disabled:cursor-not-allowed"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+
+                            {/* Secondary row: descuento + IRPF */}
+                            <div className="grid grid-cols-[1fr_72px_96px_80px_32px] gap-2 mt-1.5">
+                              <div />
+                              <div />
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-on-surface-variant/50 whitespace-nowrap">Dto. %</span>
+                                <input
+                                  type="number"
+                                  value={l.discountRate}
+                                  onChange={e => updateLine(l.id, 'discountRate', e.target.value)}
+                                  step="any"
+                                  className="h-7 w-full rounded-lg border border-outline-variant/15 bg-surface-container-lowest px-2 text-[12px] text-on-surface focus:outline-none focus:ring-1 focus:ring-primary/20 focus:border-primary transition-all"
+                                />
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] text-on-surface-variant/50 whitespace-nowrap">IRPF %</span>
+                                <input
+                                  type="number"
+                                  value={l.withholdingRate}
+                                  onChange={e => updateLine(l.id, 'withholdingRate', e.target.value)}
+                                  step="any"
+                                  className="h-7 w-full rounded-lg border border-outline-variant/15 bg-surface-container-lowest px-2 text-[12px] text-on-surface focus:outline-none focus:ring-1 focus:ring-primary/20 focus:border-primary transition-all"
+                                />
+                              </div>
+                              <div />
+                            </div>
                           </motion.div>
                         )
                       })}
                     </AnimatePresence>
+
+                    {/* Totals */}
+                    <div className="mt-4 pt-5 border-t border-outline-variant/10 space-y-2 text-[13.5px]">
+                      <div className="flex justify-between text-on-surface-variant">
+                        <span>Base imponible</span>
+                        <span className="font-medium text-on-surface tabular-nums">{fmt(totalTaxable)}</span>
+                      </div>
+                      {Object.entries(taxGroups).map(([label, amount]) => (
+                        <div key={label} className="flex justify-between text-on-surface-variant">
+                          <span>{label}</span>
+                          <span className="font-medium text-on-surface tabular-nums">{fmt(amount)}</span>
+                        </div>
+                      ))}
+                      {totalWithh > 0 && (
+                        <div className="flex justify-between text-on-surface-variant/60">
+                          <span>IRPF (retención)</span>
+                          <span className="font-medium tabular-nums">- {fmt(totalWithh)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between text-[15px] font-semibold text-on-surface pt-3 border-t border-outline-variant/10">
+                        <span>Total</span>
+                        <span className="tabular-nums">{fmt(totalAmount)}</span>
+                      </div>
+                    </div>
                   </Card>
 
                   {/* Notas */}
@@ -858,25 +925,4 @@ function compressImage(file: File, maxDimension = 800, quality = 0.82): Promise<
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('load failed')) }
     img.src = url
   })
-}
-
-function LineNumInput({
-  id, field, value, onChange, placeholder,
-}: {
-  id: string
-  field: keyof LineInput
-  value: string
-  onChange: (id: string, field: keyof LineInput, value: string) => void
-  placeholder?: string
-}) {
-  return (
-    <input
-      type="number"
-      value={value}
-      onChange={e => onChange(id, field, e.target.value)}
-      placeholder={placeholder ?? '0'}
-      step="any"
-      className="h-10 w-full rounded-lg border border-outline-variant/20 bg-surface-container-lowest px-2 text-[13px] text-on-surface placeholder:text-on-surface-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
-    />
-  )
 }

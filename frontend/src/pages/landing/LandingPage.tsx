@@ -619,7 +619,7 @@ export default function LandingPage() {
               <p className="font-semibold text-on-surface text-[11px] uppercase tracking-widest">Legal</p>
               <Link to="/privacy" className="text-on-surface-variant hover:text-primary transition-colors">Política de privacidad</Link>
               <Link to="/terms"   className="text-on-surface-variant hover:text-primary transition-colors">Términos de uso</Link>
-              <a href="#" className="text-on-surface-variant hover:text-primary transition-colors">Cookies</a>
+              <Link to="/cookies" className="text-on-surface-variant hover:text-primary transition-colors">Cookies</Link>
             </div>
             <div className="flex flex-col gap-3">
               <p className="font-semibold text-on-surface text-[11px] uppercase tracking-widest">Normativa</p>

@@ -26,6 +26,8 @@ import QuickInvoicePage from './pages/public/QuickInvoicePage'
 import LandingPage from './pages/landing/LandingPage'
 import TermsPage from './pages/legal/TermsPage'
 import PrivacyPage from './pages/legal/PrivacyPage'
+import CookiesPage from './pages/legal/CookiesPage'
+import CookieBanner from './components/ui/CookieBanner'
 import AdminLayout from './pages/admin/AdminLayout'
 import AdminDashboardPage from './pages/admin/AdminDashboardPage'
 import AdminIssuersPage from './pages/admin/AdminIssuersPage'
@@ -66,6 +68,7 @@ function HomeRoute() {
 export default function App() {
   return (
     <SessionInitializer>
+    <CookieBanner />
     <Routes>
       {/* ── Home: landing (no auth) / dashboard (auth) ───────────── */}
       <Route path="/" element={<HomeRoute />} />
@@ -82,6 +85,7 @@ export default function App() {
       <Route path="/accept-invite" element={<AcceptInvitePage />} />
       <Route path="/terms" element={<TermsPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
+      <Route path="/cookies" element={<CookiesPage />} />
 
       {/* ── Admin panel (SuperAdmin only) ─────────────────────────── */}
       <Route

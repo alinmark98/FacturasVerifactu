@@ -130,6 +130,7 @@ interface PdfConfig {
   logoData?:           string | null
   qrData?:             string | null
   aeatCsv?:            string | null
+  disclaimerBanner?:   string
 }
 
 async function buildPdfAsync(config: PdfConfig): Promise<any> {
@@ -145,7 +146,7 @@ async function buildPdfAsync(config: PdfConfig): Promise<any> {
     customerName, customerTaxId,
     customerAddress, customerPostalCode, customerCity,
     lines, totalTaxableBase, totalTaxAmount, totalAmount,
-    notes, issuerProfile, logoData, qrData, aeatCsv,
+    notes, issuerProfile, logoData, qrData, aeatCsv, disclaimerBanner,
   } = config
 
   const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
@@ -199,6 +200,22 @@ async function buildPdfAsync(config: PdfConfig): Promise<any> {
   doc.setLineWidth(0.25)
   doc.line(ML, y, MR, y)
   y += 9
+
+  // ── DISCLAIMER BANNER (non-fiscal / draft documents) ─────────────────────────
+  if (disclaimerBanner) {
+    const AMBER_BG = [255, 251, 235] as const
+    const AMBER_BD = [245, 158,  11] as const
+    const AMBER_TX = [146,  64,  14] as const
+    fill(doc, AMBER_BG)
+    stroke(doc, AMBER_BD)
+    doc.setLineWidth(0.4)
+    doc.roundedRect(ML, y, W, 8, 1.5, 1.5, 'FD')
+    doc.setFontSize(7.5)
+    setFont('bold')
+    color(doc, AMBER_TX)
+    doc.text(disclaimerBanner, ML + W / 2, y + 5, { align: 'center' })
+    y += 14
+  }
 
   // ── SECTION 2: INVOICE TITLE + META CARD ────────────────────────────────────
   const metaLines: string[][] = [
@@ -497,6 +514,7 @@ async function buildPdfAsync(config: PdfConfig): Promise<any> {
 
 export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string): Promise<void> {
   try {
+    const isDraft = invoice.status === 'Draft'
     const [profileResult, logoResult, qrResult] = await Promise.all([
       issuerApi.getProfile(issuerId),
       issuerApi.getLogo(issuerId).catch(() => ({ logoBase64: null })),
@@ -506,12 +524,13 @@ export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string)
     ])
 
     const doc = await buildPdfAsync({
-      title:               INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA',
-      typeDesc:            INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura',
-      typeCode:            invoice.invoiceType,
+      title:               isDraft ? 'BORRADOR' : (INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA'),
+      typeDesc:            isDraft ? 'Borrador'  : (INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura'),
+      typeCode:            isDraft ? ''           : invoice.invoiceType,
       fullNumber:          invoice.invoiceNumber
                              ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
                              : 'BORRADOR',
+      disclaimerBanner:    isDraft ? '⚠  BORRADOR — Documento no emitido. No tiene validez fiscal.' : undefined,
       issueDate:           invoice.issueDate,
       extraDate:           invoice.operationDate
                              ? { label: 'Operación', value: invoice.operationDate }
@@ -544,6 +563,7 @@ export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string)
 }
 
 export async function buildInvoicePdfBlob(invoice: InvoiceDetail, issuerId: string): Promise<Blob> {
+  const isDraft = invoice.status === 'Draft'
   const [profileResult, logoResult, qrResult] = await Promise.all([
     issuerApi.getProfile(issuerId),
     issuerApi.getLogo(issuerId).catch(() => ({ logoBase64: null })),
@@ -553,12 +573,13 @@ export async function buildInvoicePdfBlob(invoice: InvoiceDetail, issuerId: stri
   ])
 
   const doc = await buildPdfAsync({
-    title:               INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA',
-    typeDesc:            INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura',
-    typeCode:            invoice.invoiceType,
+    title:               isDraft ? 'BORRADOR' : (INVOICE_TYPE_TITLE[invoice.invoiceType] ?? 'FACTURA'),
+    typeDesc:            isDraft ? 'Borrador'  : (INVOICE_TYPE_DESC[invoice.invoiceType]  ?? 'Factura'),
+    typeCode:            isDraft ? ''           : invoice.invoiceType,
     fullNumber:          invoice.invoiceNumber
                            ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
                            : 'BORRADOR',
+    disclaimerBanner:    isDraft ? '⚠  BORRADOR — Documento no emitido. No tiene validez fiscal.' : undefined,
     issueDate:           invoice.issueDate,
     extraDate:           invoice.operationDate
                            ? { label: 'Operación', value: invoice.operationDate }
@@ -706,10 +727,11 @@ export async function buildGuestInvoicePdfBlob(data: GuestPdfData): Promise<Blob
   }
 
   const doc = await buildPdfAsync({
-    title:           data.invoiceType === 'F2' ? 'FACTURA SIMPLIFICADA' : 'FACTURA',
-    typeDesc:        data.invoiceType === 'F2' ? 'Factura simplificada' : 'Factura ordinaria',
-    typeCode:        data.invoiceType,
-    fullNumber:      `${data.seriesCode}-${data.invoiceNumber}`,
+    title:             data.invoiceType === 'F2' ? 'FACTURA SIMPLIFICADA' : 'FACTURA',
+    typeDesc:          data.invoiceType === 'F2' ? 'Factura simplificada' : 'Factura ordinaria',
+    typeCode:          data.invoiceType,
+    fullNumber:        `${data.seriesCode}-${data.invoiceNumber}`,
+    disclaimerBanner:  '⚠  Documento no registrado en la AEAT. No tiene validez fiscal oficial.',
     issueDate:       data.issueDate,
     customerName:    data.customerName || '—',
     customerTaxId:   data.customerTaxId || '—',

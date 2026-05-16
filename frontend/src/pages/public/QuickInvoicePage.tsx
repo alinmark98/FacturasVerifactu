@@ -144,12 +144,41 @@ function parseValidationErrors(
   return { fieldErrors, lineErrors, general }
 }
 
+// ── Draft persistence (localStorage, 7-day TTL) ──────────────────────────────
+
+const STORAGE_KEY = 'guest_invoice_draft'
+const STORAGE_TTL = 7 * 24 * 60 * 60 * 1000
+
+function loadDraft(): { form: FormData; lines: LineInput[] } | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return null
+    const { form, lines, savedAt } = JSON.parse(raw)
+    if (Date.now() - savedAt > STORAGE_TTL) {
+      localStorage.removeItem(STORAGE_KEY)
+      return null
+    }
+    if (!form || !Array.isArray(lines) || lines.length === 0) return null
+    return { form, lines }
+  } catch {
+    return null
+  }
+}
+
+function saveDraft(form: FormData, lines: LineInput[]) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ form, lines, savedAt: Date.now() }))
+}
+
+function clearDraftStorage() {
+  localStorage.removeItem(STORAGE_KEY)
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function QuickInvoicePage() {
   const [view, setView]                   = useState<'form' | 'preview'>('form')
-  const [form, setForm]                   = useState<FormData>(initial)
-  const [lines, setLines]                 = useState<LineInput[]>([newLine()])
+  const [form, setForm]                   = useState<FormData>(() => loadDraft()?.form ?? initial)
+  const [lines, setLines]                 = useState<LineInput[]>(() => loadDraft()?.lines ?? [newLine()])
   const [logoBase64, setLogo]             = useState<string | null>(null)
   const [logoPreview, setLogoPreview]     = useState<string | null>(null)
   const [logoCompressing, setLogoCompressing] = useState(false)
@@ -164,6 +193,12 @@ export default function QuickInvoicePage() {
     const url = result?.pdfUrl
     return () => { if (url) URL.revokeObjectURL(url) }
   }, [result?.pdfUrl])
+
+  // Auto-save form state so the user can close the tab and come back to edit
+  useEffect(() => {
+    const id = setTimeout(() => saveDraft(form, lines), 600)
+    return () => clearTimeout(id)
+  }, [form, lines])
 
   const set = useCallback(
     (field: keyof FormData) =>
@@ -309,6 +344,7 @@ export default function QuickInvoicePage() {
   }
 
   const handleNewInvoice = () => {
+    clearDraftStorage()
     setResult(null)
     setForm(initial)
     setLines([newLine()])
@@ -346,6 +382,15 @@ export default function QuickInvoicePage() {
           <span className="text-on-surface-variant hidden sm:block text-[13px]">
             Sin registro · PDF + Facturae XML gratuitos
           </span>
+          {view === 'form' && (form.issuerName || lines.some(l => l.description)) && (
+            <button
+              onClick={handleNewInvoice}
+              className="text-[12px] text-on-surface-variant/60 hover:text-error transition-colors"
+              title="Borrar borrador guardado"
+            >
+              Limpiar
+            </button>
+          )}
           <Link
             to="/login"
             className="text-[13px] font-semibold text-primary hover:text-primary/80 transition-colors"

@@ -23,6 +23,7 @@ import QuoteCreatePage from './pages/quotes/QuoteCreatePage'
 import QuoteDetailPage from './pages/quotes/QuoteDetailPage'
 import QuoteEditPage from './pages/quotes/QuoteEditPage'
 import QuickInvoicePage from './pages/public/QuickInvoicePage'
+import LandingPage from './pages/landing/LandingPage'
 import TermsPage from './pages/legal/TermsPage'
 import PrivacyPage from './pages/legal/PrivacyPage'
 import AdminLayout from './pages/admin/AdminLayout'
@@ -53,10 +54,22 @@ function TenantRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
+/** Landing for unauthenticated users; dashboard redirect for authenticated ones. */
+function HomeRoute() {
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+  const user            = useAuthStore((s) => s.user)
+  if (!isAuthenticated) return <LandingPage />
+  if (isSuperAdmin(user)) return <Navigate to="/admin" replace />
+  return <Navigate to="/dashboard" replace />
+}
+
 export default function App() {
   return (
     <SessionInitializer>
     <Routes>
+      {/* ── Home: landing (no auth) / dashboard (auth) ───────────── */}
+      <Route path="/" element={<HomeRoute />} />
+
       {/* ── Public (no auth required) ─────────────────────────────── */}
       <Route path="/crear" element={<QuickInvoicePage />} />
 
@@ -88,14 +101,12 @@ export default function App() {
 
       {/* ── Tenant app (regular users only) ──────────────────────── */}
       <Route
-        path="/"
         element={
           <TenantRoute>
             <AppShell />
           </TenantRoute>
         }
       >
-        <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="invoices" element={<InvoiceListPage />} />
         <Route path="invoices/new" element={<InvoiceCreatePage />} />

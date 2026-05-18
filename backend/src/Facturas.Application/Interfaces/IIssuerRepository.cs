@@ -1,4 +1,5 @@
 using Facturas.Domain.Entities;
+using Facturas.Domain.Enums;
 
 namespace Facturas.Application.Interfaces;
 
@@ -7,17 +8,20 @@ namespace Facturas.Application.Interfaces;
 /// in list queries. Used by admin paged list.
 /// </summary>
 public record IssuerSummary(
-    Guid           Id,
-    string         TaxId,
-    string         Name,
-    string?        TradeName,
-    string         Email,
-    string?        Phone,
-    string         City,
-    string?        CertificateThumbprint,
-    bool           IsActive,
-    bool           IsSuperAdmin,
-    DateTimeOffset CreatedAt);
+    Guid             Id,
+    string           TaxId,
+    string           Name,
+    string?          TradeName,
+    string           Email,
+    string?          Phone,
+    string           City,
+    string?          CertificateThumbprint,
+    bool             IsActive,
+    bool             IsSuperAdmin,
+    DateTimeOffset   CreatedAt,
+    SubscriptionPlan Plan,
+    ComplianceMode   ComplianceMode,
+    DateTimeOffset?  PlanChangedAt);
 
 /// <summary>
 /// Repository for <see cref="Issuer"/> (tenant / fiscal entity) data.

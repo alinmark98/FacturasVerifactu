@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -81,6 +82,7 @@ interface IssuerResponse {
   hasCertificate: boolean
   plan:           SubscriptionPlan
   complianceMode: ComplianceMode
+  planChangedAt?: string
 }
 
 interface CertificateStatus {
@@ -151,13 +153,21 @@ const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function TenantSettingsPage() {
-  const queryClient = useQueryClient()
-  const user        = useAuthStore((s) => s.user)
-  const issuerId    = user?.tenantId ?? ''
+  const queryClient  = useQueryClient()
+  const user         = useAuthStore((s) => s.user)
+  const issuerId     = user?.tenantId ?? ''
+  const [searchParams] = useSearchParams()
 
-  const [activeTab, setActiveTab]           = useState<Tab>('empresa')
+  const initialTab = (): Tab => {
+    const t = searchParams.get('tab')
+    if (t === 'empresa' || t === 'apariencia' || t === 'seguridad' || t === 'equipo' || t === 'plan') return t
+    return 'empresa'
+  }
+
+  const [activeTab, setActiveTab] = useState<Tab>(initialTab)
   const [certMode, setCertMode]             = useState<'upload' | 'thumbprint'>('upload')
   const [selectedFile, setSelectedFile]     = useState<File | null>(null)
+  const [justSaved, setJustSaved]           = useState(false)
   const fileInputRef                        = useRef<HTMLInputElement>(null)
   const logoInputRef                        = useRef<HTMLInputElement>(null)
   // Initialise from localStorage → logo shows instantly without any network request
@@ -197,6 +207,8 @@ export default function TenantSettingsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['issuer', issuerId] })
       issuerApi.invalidateProfileCache(issuerId)
+      setJustSaved(true)
+      setTimeout(() => setJustSaved(false), 4000)
     },
   })
 
@@ -416,7 +428,7 @@ export default function TenantSettingsPage() {
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-1">
-            {saveMutation.isSuccess && (
+            {justSaved && (
               <div className="flex items-center gap-1.5 text-[13px] text-emerald-700">
                 <CheckCircle2 className="h-4 w-4" />
                 Guardado correctamente
@@ -794,13 +806,23 @@ function PlanTab({ issuer }: { issuer: IssuerResponse | null }) {
           <CreditCard className="h-8 w-8 text-outline-variant shrink-0" />
         </div>
 
-        {/* Compliance mode */}
-        <div className="mt-4 pt-4 border-t border-outline-variant/10 flex items-center gap-3">
-          <span className="text-[12px] text-on-surface-variant">Modo de compliance:</span>
-          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-medium ${compMeta.color}`}>
-            {compMeta.label}
-          </span>
-          <span className="text-[11px] text-on-surface-variant hidden sm:inline">{compMeta.description}</span>
+        {/* Compliance mode + plan date */}
+        <div className="mt-4 pt-4 border-t border-outline-variant/10 space-y-2">
+          <div className="flex items-center gap-3">
+            <span className="text-[12px] text-on-surface-variant">Modo de compliance:</span>
+            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-medium ${compMeta.color}`}>
+              {compMeta.label}
+            </span>
+            <span className="text-[11px] text-on-surface-variant hidden sm:inline">{compMeta.description}</span>
+          </div>
+          {issuer.planChangedAt && (
+            <p className="text-[11px] text-on-surface-variant">
+              Plan activo desde{' '}
+              <span className="font-medium text-on-surface">
+                {new Date(issuer.planChangedAt).toLocaleDateString('es-ES', { day: '2-digit', month: 'long', year: 'numeric' })}
+              </span>
+            </p>
+          )}
         </div>
       </div>
 

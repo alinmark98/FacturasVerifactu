@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Trash2, Download, FileDown, FilePlus } from 'lucide-react'
+import { Trash2, Download, FileDown, FilePlus, ArrowRight } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import { Input } from '../../components/ui/Input'
 import {
@@ -177,7 +177,7 @@ function clearDraftStorage() {
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function QuickInvoicePage() {
-  const [view, setView]                   = useState<'form' | 'preview'>('form')
+  const [view, setView]                   = useState<'step1' | 'step2' | 'preview'>('step1')
   const [form, setForm]                   = useState<FormData>(() => loadDraft()?.form ?? initial)
   const [lines, setLines]                 = useState<LineInput[]>(() => loadDraft()?.lines ?? [newLine()])
   const [logoBase64, setLogo]             = useState<string | null>(null)
@@ -354,8 +354,31 @@ export default function QuickInvoicePage() {
     setFieldErrors({})
     setLineErrors({})
     setError(null)
-    setView('form')
+    setView('step1')
   }
+
+  const validateStep1 = useCallback((): boolean => {
+    const errs: FieldErrors = {}
+    if (!form.issuerTaxId.trim())        errs.issuerTaxId        = 'Obligatorio'
+    if (!form.issuerName.trim())         errs.issuerName         = 'Obligatorio'
+    if (!form.issuerAddress.trim())      errs.issuerAddress      = 'Obligatorio'
+    if (!form.issuerPostalCode.trim())   errs.issuerPostalCode   = 'Obligatorio'
+    if (!form.issuerCity.trim())         errs.issuerCity         = 'Obligatorio'
+    if (!form.issuerProvinceCode.trim()) errs.issuerProvinceCode = 'Obligatorio'
+    if (!form.seriesCode.trim())         errs.seriesCode         = 'Obligatorio'
+    if (!form.invoiceNumber.trim())      errs.invoiceNumber      = 'Obligatorio'
+    if (!form.issueDate)                 errs.issueDate          = 'Obligatorio'
+    setFieldErrors(errs)
+    return Object.keys(errs).length === 0
+  }, [form])
+
+  const handleContinue = useCallback(() => {
+    if (validateStep1()) {
+      setFieldErrors({})
+      setView('step2')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }, [validateStep1])
 
   const handleDownloadPdf = () => {
     if (!result) return
@@ -383,7 +406,7 @@ export default function QuickInvoicePage() {
           <span className="text-on-surface-variant hidden sm:block text-[13px]">
             Sin registro · PDF + Facturae XML gratuitos
           </span>
-          {view === 'form' && (form.issuerName || lines.some(l => l.description)) && (
+          {view !== 'preview' && (form.issuerName || lines.some(l => l.description)) && (
             <button
               onClick={handleNewInvoice}
               className="text-[12px] text-on-surface-variant/60 hover:text-error transition-colors"
@@ -412,21 +435,50 @@ export default function QuickInvoicePage() {
           <p className="text-[13px] text-on-surface-variant mt-2">
             {view === 'preview'
               ? `${form.issuerName} · ${new Date(form.issueDate).toLocaleDateString('es-ES')}`
+              : view === 'step2' && form.issuerName
+              ? `${form.issuerName} · ${form.seriesCode}-${form.invoiceNumber}`
               : 'Sin registro · Descarga tu PDF y XML Facturae al instante'}
           </p>
         </div>
 
+        {/* Step indicator */}
+        {view !== 'preview' && (
+          <div className="flex items-center gap-3 mb-8">
+            <button
+              onClick={() => view === 'step2' && setView('step1')}
+              disabled={view === 'step1'}
+              className={`flex items-center gap-2 text-[13px] font-semibold transition-colors ${
+                view === 'step1' ? 'text-on-surface cursor-default' : 'text-on-surface-variant/60 hover:text-on-surface-variant'
+              }`}
+            >
+              <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold ${
+                view === 'step1' ? 'bg-primary text-white' : 'bg-surface-container-high text-on-surface-variant'
+              }`}>1</span>
+              Tus datos
+            </button>
+            <div className="flex-1 h-px bg-outline-variant/20" />
+            <span className={`flex items-center gap-2 text-[13px] font-semibold ${
+              view === 'step2' ? 'text-on-surface' : 'text-on-surface-variant/30'
+            }`}>
+              <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold ${
+                view === 'step2' ? 'bg-primary text-white' : 'bg-surface-container-high text-on-surface-variant/30'
+              }`}>2</span>
+              El documento
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
-          {/* ── LEFT: form or preview ── */}
+          {/* ── LEFT: steps or preview ── */}
           <div className="lg:col-span-2">
             <AnimatePresence mode="wait">
-              {view === 'form' ? (
+              {view === 'step1' ? (
                 <motion.div
-                  key="form"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
+                  key="step1"
+                  initial={{ opacity: 0, x: -12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -12 }}
                   transition={{ duration: 0.15 }}
                   className="space-y-4"
                 >
@@ -509,14 +561,37 @@ export default function QuickInvoicePage() {
                         </select>
                       </div>
                       <Input label="Serie" required placeholder="FACT"
-                        value={form.seriesCode}    onChange={set('seriesCode')} />
+                        value={form.seriesCode}    onChange={set('seriesCode')}
+                        error={fieldErrors.seriesCode} />
                       <Input label="Número" required placeholder="001"
-                        value={form.invoiceNumber} onChange={set('invoiceNumber')} />
+                        value={form.invoiceNumber} onChange={set('invoiceNumber')}
+                        error={fieldErrors.invoiceNumber} />
                       <Input label="Fecha" required type="date"
-                        value={form.issueDate}     onChange={set('issueDate')} />
+                        value={form.issueDate}     onChange={set('issueDate')}
+                        error={fieldErrors.issueDate} />
                     </div>
                   </Card>
 
+                  {/* Continuar — mobile CTA (sidebar CTA handles desktop) */}
+                  <div className="flex justify-end lg:hidden">
+                    <button
+                      onClick={handleContinue}
+                      className="flex items-center gap-2 bg-primary text-white font-semibold px-6 py-3 rounded-full text-[13.5px] hover:brightness-110 transition-all"
+                    >
+                      Continuar
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  </div>
+                </motion.div>
+              ) : view === 'step2' ? (
+                <motion.div
+                  key="step2"
+                  initial={{ opacity: 0, x: 12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: 12 }}
+                  transition={{ duration: 0.15 }}
+                  className="space-y-4"
+                >
                   {/* Receptor */}
                   <Card>
                     <SectionHeader title={`Receptor${form.invoiceType === 'F2' ? ' (opcional para F2)' : ''}`} />
@@ -747,9 +822,30 @@ export default function QuickInvoicePage() {
                 </div>
 
                 <AnimatePresence mode="wait">
-                  {view === 'form' ? (
+                  {view === 'step1' ? (
                     <motion.div
-                      key="form-actions"
+                      key="step1-actions"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.15 }}
+                    >
+                      {Object.keys(fieldErrors).length > 0 && (
+                        <p className="mt-3 text-[12px] text-red-500">
+                          Completa los campos marcados para continuar.
+                        </p>
+                      )}
+                      <button
+                        onClick={handleContinue}
+                        className="mt-4 w-full flex items-center justify-center gap-2 bg-primary text-white font-semibold py-3 rounded-full text-[13.5px] hover:brightness-110 transition-all"
+                      >
+                        Continuar
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
+                    </motion.div>
+                  ) : view === 'step2' ? (
+                    <motion.div
+                      key="step2-actions"
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
                       exit={{ opacity: 0 }}
@@ -789,6 +885,12 @@ export default function QuickInvoicePage() {
                           'Generar factura'
                         )}
                       </button>
+                      <button
+                        onClick={() => setView('step1')}
+                        className="mt-2 w-full text-[12px] text-on-surface-variant hover:text-on-surface transition-colors py-1.5"
+                      >
+                        ← Volver a tus datos
+                      </button>
                     </motion.div>
                   ) : (
                     <motion.div
@@ -815,7 +917,7 @@ export default function QuickInvoicePage() {
                       </button>
                       <div className="flex gap-2 pt-1">
                         <button
-                          onClick={() => setView('form')}
+                          onClick={() => setView('step2')}
                           className="flex-1 text-[12px] text-on-surface-variant hover:text-on-surface transition-colors py-1.5"
                         >
                           Editar factura

@@ -60,6 +60,12 @@ public sealed class Issuer : BaseEntity
     public SubscriptionPlan Plan { get; private set; } = SubscriptionPlan.Growth;
 
     /// <summary>
+    /// Timestamp of the last plan change. Null for tenants created before plan tracking was introduced.
+    /// Used for billing history, churn analysis, and future trial-period enforcement.
+    /// </summary>
+    public DateTimeOffset? PlanChangedAt { get; private set; }
+
+    /// <summary>
     /// Whether and how fiscal compliance (VeriFactu / hash chain) applies at issuance.
     ///
     /// BACKWARDS-COMPAT NOTE:
@@ -202,7 +208,11 @@ public sealed class Issuer : BaseEntity
         => ComplianceMode = mandatory ? ComplianceMode.VeriFactu : ComplianceMode.LocalChain;
 
     /// <summary>Upgrades or downgrades the subscription plan for this tenant.</summary>
-    public void SetPlan(SubscriptionPlan plan) => Plan = plan;
+    public void SetPlan(SubscriptionPlan plan)
+    {
+        Plan          = plan;
+        PlanChangedAt = DateTimeOffset.UtcNow;
+    }
 
     public void SetLogo(string? logoBase64)
     {

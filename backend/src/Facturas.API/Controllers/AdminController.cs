@@ -143,7 +143,10 @@ public sealed class AdminController : ControllerBase
             HasActiveSession: activeSessionIssuerIds.Contains(i.Id),
             InvoiceCount:     invoiceCounts.GetValueOrDefault(i.Id, 0),
             CustomerCount:    customerCounts.GetValueOrDefault(i.Id, 0),
-            CreatedAt:        i.CreatedAt
+            CreatedAt:        i.CreatedAt,
+            Plan:             i.Plan,
+            ComplianceMode:   i.ComplianceMode,
+            PlanChangedAt:    i.PlanChangedAt
         )).ToList();
 
         return Ok(new PagedResult<AdminIssuerSummaryDto>(dtos, total, page, pageSize));
@@ -208,6 +211,9 @@ public sealed class AdminController : ControllerBase
             RejectedByAeat:   rejectedCount,
             PendingAeat:      pendingCount,
             CreatedAt:        issuer.CreatedAt,
+            Plan:             issuer.Plan,
+            ComplianceMode:   issuer.ComplianceMode,
+            PlanChangedAt:    issuer.PlanChangedAt,
             RecentAuditLogs:  lastAuditLogs
         ));
     }
@@ -463,7 +469,10 @@ public record AdminIssuerSummaryDto(
     bool              HasActiveSession,
     int               InvoiceCount,
     int               CustomerCount,
-    DateTimeOffset    CreatedAt);
+    DateTimeOffset    CreatedAt,
+    Facturas.Domain.Enums.SubscriptionPlan Plan,
+    Facturas.Domain.Enums.ComplianceMode   ComplianceMode,
+    DateTimeOffset?   PlanChangedAt);
 
 public record AdminIssuerDetailDto(
     Guid              Id,
@@ -488,6 +497,9 @@ public record AdminIssuerDetailDto(
     int               RejectedByAeat,
     int               PendingAeat,
     DateTimeOffset    CreatedAt,
+    Facturas.Domain.Enums.SubscriptionPlan Plan,
+    Facturas.Domain.Enums.ComplianceMode   ComplianceMode,
+    DateTimeOffset?   PlanChangedAt,
     IReadOnlyList<AuditLogSummaryDto> RecentAuditLogs);
 
 public record AuditLogSummaryDto(

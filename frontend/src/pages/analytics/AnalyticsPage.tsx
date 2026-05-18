@@ -46,12 +46,12 @@ const STATUS_COLORS: Record<string, string> = {
 }
 
 const STATUS_LABELS: Record<string, string> = {
-  Accepted:  'Aceptadas',
+  Accepted:  'Confirmadas',
   Issued:    'Emitidas',
-  Submitted: 'En AEAT',
+  Submitted: 'Enviadas',
   Rejected:  'Rechazadas',
   Cancelled: 'Anuladas',
-  Voided:    'Anuladas (AEAT)',
+  Voided:    'Descartadas',
   Rectified: 'Rectificadas',
   Draft:     'Borradores',
   Proforma:  'Proformas',
@@ -180,9 +180,14 @@ function RevenueTab({ year, granularity }: { year: number; granularity: 'monthly
 
       {/* Chart */}
       <SectionCard title={`Ingresos ${year} — ${granularity === 'monthly' ? 'por mes' : 'por trimestre'}`}>
-        {chartData.length === 0 ? (
-          <div className="h-52 flex items-center justify-center text-sm text-on-surface-variant">
-            Sin datos para este periodo.
+        {chartData.filter(d => d.revenue > 0).length < 2 ? (
+          <div className="h-52 flex flex-col items-center justify-center gap-3 text-center">
+            <AlertCircle className="h-8 w-8 text-outline-variant" />
+            <p className="text-sm font-medium text-on-surface-variant">
+              {chartData.length === 0
+                ? 'Sin datos para este periodo.'
+                : 'Necesitas al menos 2 meses con facturas para ver tendencias.'}
+            </p>
           </div>
         ) : (
           <ResponsiveContainer width="100%" height={220}>
@@ -410,9 +415,9 @@ function InvoicesTab({ year }: { year: number }) {
 
   const donutData = data
     ? [
-        { name: 'Aceptadas',  value: data.accepted.count,  key: 'Accepted'  },
+        { name: 'Confirmadas', value: data.accepted.count,  key: 'Accepted'  },
         { name: 'Emitidas',   value: data.issued.count,    key: 'Issued'    },
-        { name: 'En AEAT',    value: data.submitted.count, key: 'Submitted' },
+        { name: 'Enviadas',   value: data.submitted.count, key: 'Submitted' },
         { name: 'Rechazadas', value: data.rejected.count,  key: 'Rejected'  },
         { name: 'Anuladas',   value: data.cancelled.count, key: 'Cancelled' },
         { name: 'Borradores', value: data.draft.count,     key: 'Draft'     },

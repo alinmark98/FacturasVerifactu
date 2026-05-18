@@ -97,6 +97,10 @@ public sealed class IssuerConfiguration : IEntityTypeConfiguration<Issuer>
             .IsRequired()
             .HasDefaultValue(Facturas.Domain.Enums.SubscriptionPlan.Growth);
 
+        builder.Property(x => x.PlanChangedAt)
+            .HasColumnName("plan_changed_at")
+            .HasColumnType("timestamptz");
+
         builder.Property(x => x.ComplianceMode)
             .HasColumnName("compliance_mode")
             .HasConversion<int>()

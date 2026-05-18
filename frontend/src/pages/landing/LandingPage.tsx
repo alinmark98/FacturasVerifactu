@@ -9,7 +9,7 @@ const MOCK_STATS = [
   { label: 'Facturado este mes', value: '€12.840', icon: 'trending_up' },
   { label: 'Facturas emitidas',  value: '23',      icon: 'description'  },
   { label: 'Pendientes de envío',value: '4',       icon: 'schedule'     },
-  { label: 'Aceptadas por AEAT', value: '19',      icon: 'verified'     },
+  { label: 'Confirmadas',         value: '19',      icon: 'verified'     },
 ]
 
 const MOCK_INVOICES = [
@@ -20,9 +20,9 @@ const MOCK_INVOICES = [
 ]
 
 const STATUS_CFG: Record<string, { label: string; bg: string; text: string }> = {
-  Accepted:  { label: 'Aceptada',  bg: 'bg-emerald-50', text: 'text-emerald-700' },
+  Accepted:  { label: 'Confirmada', bg: 'bg-emerald-50', text: 'text-emerald-700' },
   Issued:    { label: 'Emitida',   bg: 'bg-blue-50',    text: 'text-blue-700'    },
-  Submitted: { label: 'En AEAT',   bg: 'bg-violet-50',  text: 'text-violet-700'  },
+  Submitted: { label: 'Enviada',   bg: 'bg-violet-50',  text: 'text-violet-700'  },
   Draft:     { label: 'Borrador',  bg: 'bg-gray-100',   text: 'text-gray-500'    },
 }
 
@@ -33,7 +33,7 @@ const PLANS = [
     period: 'siempre',
     description: 'Crea facturas al instante sin cuenta.',
     cta: 'Crear factura',
-    href: '/crear',
+    href: '/factura',
     highlight: false,
     features: [
       'Factura sin registro',
@@ -164,7 +164,7 @@ export default function LandingPage() {
               Iniciar sesión
             </Link>
             <Link
-              to="/crear"
+              to="/factura"
               className="bg-primary-container text-on-primary-container px-5 py-2 rounded-lg text-[14px] font-bold hover:opacity-90 active:scale-95 transition-all"
             >
               Crear factura gratis
@@ -197,17 +197,17 @@ export default function LandingPage() {
             </motion.p>
             <motion.div variants={fadeUp} className="flex flex-wrap gap-3 mt-6">
               <Link
-                to="/crear"
+                to="/factura"
                 className="bg-primary text-white px-8 py-3.5 rounded-lg font-bold text-[15px] hover:brightness-110 active:scale-95 transition-all shadow-lg shadow-primary/20"
               >
                 Crear factura gratis
               </Link>
-              <button
-                onClick={scrollTo(demoRef)}
+              <Link
+                to="/presupuesto"
                 className="border border-outline-variant text-on-surface px-8 py-3.5 rounded-lg font-bold text-[15px] hover:bg-surface-container transition-all active:scale-95"
               >
-                Ver demo
-              </button>
+                Crear presupuesto
+              </Link>
             </motion.div>
             <motion.div variants={fadeUp} className="flex items-center gap-3 mt-8 text-[13px] text-on-surface-variant">
               <div className="flex -space-x-2">
@@ -412,7 +412,7 @@ export default function LandingPage() {
 
           <div className="text-center mt-6">
             <Link
-              to="/crear"
+              to="/factura"
               className="inline-flex items-center gap-2 bg-primary text-white font-semibold px-7 py-3 rounded-full text-[14px] hover:brightness-110 transition-all shadow-lg shadow-primary/20"
             >
               Probar ahora — sin registro
@@ -569,7 +569,7 @@ export default function LandingPage() {
               className="flex flex-col items-center gap-4"
             >
               <Link
-                to="/crear"
+                to="/factura"
                 className="bg-white text-primary px-10 py-4 rounded-lg font-bold text-[17px] hover:scale-105 transition-transform active:scale-95 shadow-2xl"
               >
                 Crear factura gratis
@@ -605,14 +605,15 @@ export default function LandingPage() {
               Facturación profesional con cumplimiento VeriFactu para autónomos y empresas españolas.
             </p>
             <p className="text-[12px] text-on-surface-variant/60">
-              © 2024 facturas.app · Todos los derechos reservados.
+              © {new Date().getFullYear()} facturas.app · Todos los derechos reservados.
             </p>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-10 text-[13px]">
             <div className="flex flex-col gap-3">
               <p className="font-semibold text-on-surface text-[11px] uppercase tracking-widest">Producto</p>
-              <Link to="/crear"    className="text-on-surface-variant hover:text-primary transition-colors">Crear factura</Link>
-              <Link to="/register" className="text-on-surface-variant hover:text-primary transition-colors">Registrarse</Link>
+              <Link to="/factura"      className="text-on-surface-variant hover:text-primary transition-colors">Crear factura</Link>
+              <Link to="/presupuesto" className="text-on-surface-variant hover:text-primary transition-colors">Crear presupuesto</Link>
+              <Link to="/register"    className="text-on-surface-variant hover:text-primary transition-colors">Registrarse</Link>
               <Link to="/login"    className="text-on-surface-variant hover:text-primary transition-colors">Iniciar sesión</Link>
             </div>
             <div className="flex flex-col gap-3">

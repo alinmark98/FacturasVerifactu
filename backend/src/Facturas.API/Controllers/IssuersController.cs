@@ -8,6 +8,7 @@ using Facturas.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Swashbuckle.AspNetCore.Annotations;
+using System.Security.Claims;
 
 namespace Facturas.API.Controllers;
 
@@ -22,6 +23,7 @@ public sealed class IssuersController : ControllerBase
     private readonly ICustomerRepository    _customers;
     private readonly ICertificateStore      _certificates;
     private readonly ICertificateProtector  _protector;
+    private readonly IAuditLogRepository    _auditLogs;
     private readonly IUnitOfWork            _uow;
 
     public IssuersController(
@@ -30,6 +32,7 @@ public sealed class IssuersController : ControllerBase
         ICustomerRepository   customers,
         ICertificateStore     certificates,
         ICertificateProtector protector,
+        IAuditLogRepository   auditLogs,
         IUnitOfWork           uow)
     {
         _issuers      = issuers;
@@ -37,6 +40,7 @@ public sealed class IssuersController : ControllerBase
         _customers    = customers;
         _certificates = certificates;
         _protector    = protector;
+        _auditLogs    = auditLogs;
         _uow          = uow;
     }
 
@@ -192,6 +196,20 @@ public sealed class IssuersController : ControllerBase
             throw new DomainException("CERT_CONFIG_INVALID",
                 "Provide either PfxBase64 (recommended) or a certificate Thumbprint from the OS store.");
         }
+
+        // SEC: Certificate changes are high-impact fiscal security events — full audit trail required.
+        var certAudit = AuditLog.Create(
+            "Issuer", issuer.Id, "ISSUER_CERTIFICATE_UPDATED",
+            GetUserId(), GetUserEmail(),
+            JsonSerializer.Serialize(new
+            {
+                Thumbprint = cert.Thumbprint,
+                Subject    = cert.Subject,
+                ValidTo    = cert.NotAfter,
+                Source     = dto.PfxBase64 is not null ? "PfxUpload" : "OsStore"
+            }),
+            GetIpAddress());
+        await _auditLogs.AddAsync(certAudit, ct);
 
         await _uow.SaveChangesAsync(ct);
 
@@ -410,7 +428,16 @@ public sealed class IssuersController : ControllerBase
         var issuer = await _issuers.GetByIdAsync(id, ct);
         if (issuer is null) return NotFound();
 
+        var previousMode = issuer.ComplianceMode;
         issuer.SetVeriFactuMode(dto.Mandatory);
+
+        var audit = AuditLog.Create(
+            "Issuer", issuer.Id, "ISSUER_VERIFACTU_MODE_CHANGED",
+            GetUserId(), GetUserEmail(),
+            JsonSerializer.Serialize(new { Before = previousMode, After = issuer.ComplianceMode }),
+            GetIpAddress());
+        await _auditLogs.AddAsync(audit, ct);
+
         await _uow.SaveChangesAsync(ct);
         return NoContent();
     }
@@ -432,7 +459,16 @@ public sealed class IssuersController : ControllerBase
         var issuer = await _issuers.GetByIdAsync(id, ct);
         if (issuer is null) return NotFound();
 
+        var previousPlan = issuer.Plan;
         issuer.SetPlan(dto.Plan);
+
+        var audit = AuditLog.Create(
+            "Issuer", issuer.Id, "ISSUER_PLAN_CHANGED",
+            GetUserId(), GetUserEmail(),
+            JsonSerializer.Serialize(new { Before = previousPlan, After = dto.Plan }),
+            GetIpAddress());
+        await _auditLogs.AddAsync(audit, ct);
+
         await _uow.SaveChangesAsync(ct);
         return NoContent();
     }
@@ -451,9 +487,38 @@ public sealed class IssuersController : ControllerBase
         var issuer = await _issuers.GetByIdAsync(id, ct);
         if (issuer is null) return NotFound();
 
+        var previousMode = issuer.ComplianceMode;
         issuer.SetComplianceMode(dto.Mode);
+
+        var audit = AuditLog.Create(
+            "Issuer", issuer.Id, "ISSUER_COMPLIANCE_MODE_CHANGED",
+            GetUserId(), GetUserEmail(),
+            JsonSerializer.Serialize(new { Before = previousMode, After = dto.Mode }),
+            GetIpAddress());
+        await _auditLogs.AddAsync(audit, ct);
+
         await _uow.SaveChangesAsync(ct);
         return NoContent();
+    }
+
+    // ── Identity helpers (mirrored from InvoicesController for audit logging) ──
+
+    private string GetUserId()
+        => User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+        ?? User.FindFirst("sub")?.Value
+        ?? "anonymous";
+
+    private string GetUserEmail()
+        => User.FindFirst(ClaimTypes.Email)?.Value
+        ?? User.FindFirst("email")?.Value
+        ?? "unknown@unknown.com";
+
+    private string? GetIpAddress()
+    {
+        var forwarded = HttpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(forwarded))
+            return forwarded.Split(',')[0].Trim();
+        return HttpContext.Connection.RemoteIpAddress?.ToString();
     }
 
     private static IssuerResponseDto MapToDto(Issuer i) => new(
@@ -464,7 +529,8 @@ public sealed class IssuersController : ControllerBase
         !string.IsNullOrWhiteSpace(i.CertificateThumbprint),
         i.CreatedAt,
         i.Plan,
-        i.ComplianceMode);
+        i.ComplianceMode,
+        i.PlanChangedAt);
 }
 
 // ── DTOs ─────────────────────────────────────────────────────────────────────
@@ -509,7 +575,8 @@ public record IssuerResponseDto(
     bool                                   HasCertificate,
     DateTimeOffset                         CreatedAt,
     Facturas.Domain.Enums.SubscriptionPlan Plan,
-    Facturas.Domain.Enums.ComplianceMode   ComplianceMode);
+    Facturas.Domain.Enums.ComplianceMode   ComplianceMode,
+    DateTimeOffset?                        PlanChangedAt);
 
 public record ConfigureCertificateDto(
     /// <summary>Base64-encoded PFX/PKCS#12 bytes (recommended — stored encrypted in DB).</summary>

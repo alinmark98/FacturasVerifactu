@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import { Send, ShieldCheck, XCircle, Download, RotateCcw, FileDown, FileSpreadsheet } from 'lucide-react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { Send, ShieldCheck, XCircle, Download, RotateCcw, FileDown, FileSpreadsheet, ChevronDown, Loader2 } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
-import { useInvoice, useIssueInvoice, useSubmitInvoice, useCancelInvoice, usePromoteToProforma } from '../../hooks/useInvoices'
+import { useInvoice, useIssueInvoice, useSubmitInvoice, useCancelInvoice, usePromoteToProforma, useVoidInvoice } from '../../hooks/useInvoices'
 import { invoicesApi } from '../../api/invoices'
 import { useAuthStore } from '../../store/authStore'
 import { formatEuro, formatDate } from '../../utils/formatters'
@@ -14,15 +14,15 @@ import PlanUpgradeBanner from '../../components/ui/PlanUpgradeBanner'
 import type { InvoiceDetail, InvoiceStatus } from '../../types/invoice.types'
 
 const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: string }> = {
-  Draft:     { label: 'Borrador',          bg: 'bg-surface-container-high',          text: 'text-on-surface-variant' },
-  Proforma:  { label: 'Proforma',          bg: 'bg-secondary-fixed',                 text: 'text-on-secondary-fixed-variant' },
-  Issued:    { label: 'Emitida',           bg: 'bg-tertiary-fixed',                  text: 'text-on-tertiary-fixed-variant' },
-  Submitted: { label: 'Enviada a AEAT',    bg: 'bg-primary-fixed',                   text: 'text-on-primary-fixed-variant' },
-  Accepted:  { label: 'Aceptada por AEAT', bg: 'bg-primary-fixed',                   text: 'text-on-primary-fixed-variant' },
-  Rejected:  { label: 'Rechazada por AEAT',bg: 'bg-error-container',                 text: 'text-on-error-container' },
-  Cancelled: { label: 'Anulada',           bg: 'bg-error-container',                 text: 'text-on-error-container' },
-  Voided:    { label: 'Anulada (AEAT)',    bg: 'bg-error-container',                 text: 'text-on-error-container' },
-  Rectified: { label: 'Rectificada',       bg: 'bg-surface-container-high',          text: 'text-on-surface-variant' },
+  Draft:     { label: 'Borrador',   bg: 'bg-surface-container-high', text: 'text-on-surface-variant'         },
+  Proforma:  { label: 'Proforma',   bg: 'bg-secondary-fixed',        text: 'text-on-secondary-fixed-variant' },
+  Issued:    { label: 'Emitida',    bg: 'bg-tertiary-fixed',         text: 'text-on-tertiary-fixed-variant'  },
+  Submitted: { label: 'Enviada',    bg: 'bg-primary-fixed',          text: 'text-on-primary-fixed-variant'   },
+  Accepted:  { label: 'Confirmada', bg: 'bg-primary-fixed',          text: 'text-on-primary-fixed-variant'   },
+  Rejected:  { label: 'Rechazada',  bg: 'bg-error-container',        text: 'text-on-error-container'         },
+  Cancelled: { label: 'Anulada',    bg: 'bg-error-container',        text: 'text-on-error-container'         },
+  Voided:    { label: 'Descartada', bg: 'bg-surface-container-high', text: 'text-on-surface-variant'         },
+  Rectified: { label: 'Rectificada',bg: 'bg-surface-container-high', text: 'text-on-surface-variant'         },
 }
 
 const invoiceTypeLabel: Record<string, string> = {
@@ -100,11 +100,39 @@ export default function InvoiceDetailPage() {
   const issuerId   = useAuthStore((s) => s.user?.tenantId ?? '')
   const issuerName = useAuthStore((s) => s.user?.tenantName ?? '')
   const { data: invoice, isLoading } = useInvoice(id!)
-  const issue   = useIssueInvoice()
-  const submit  = useSubmitInvoice()
-  const cancel  = useCancelInvoice()
-  const proforma = usePromoteToProforma()
-  const [showRectifyInfo, setShowRectifyInfo] = useState(false)
+  const issue      = useIssueInvoice()
+  const submit     = useSubmitInvoice()
+  const cancel     = useCancelInvoice()
+  const proforma   = usePromoteToProforma()
+  const voidInvoice = useVoidInvoice()
+  const [showRectifyInfo,  setShowRectifyInfo]  = useState(false)
+  const [showIssueConfirm, setShowIssueConfirm] = useState(false)
+  const [exportOpen,       setExportOpen]       = useState(false)
+  const [moreOpen,         setMoreOpen]         = useState(false)
+  const exportRef = useRef<HTMLDivElement>(null)
+  const moreRef   = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!exportOpen) return
+    const handler = (e: MouseEvent) => {
+      if (exportRef.current && !exportRef.current.contains(e.target as Node)) {
+        setExportOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [exportOpen])
+
+  useEffect(() => {
+    if (!moreOpen) return
+    const handler = (e: MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
+        setMoreOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [moreOpen])
 
   const downloadXml = async () => {
     try {
@@ -162,66 +190,111 @@ export default function InvoiceDetailPage() {
         </button>
 
         <div className="flex items-center gap-2">
-          {/* Export buttons — always available */}
-          <button
-            onClick={() => exportInvoicePdf(invoice, issuerId)}
-            className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-surface-container text-on-surface text-[13px] font-medium hover:bg-surface-container-high transition-colors"
-          >
-            <FileDown className="h-4 w-4" />
-            PDF
-          </button>
-          <button
-            onClick={() => exportExcel(invoice, issuerName)}
-            className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-surface-container text-on-surface text-[13px] font-medium hover:bg-surface-container-high transition-colors"
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-            Excel
-          </button>
 
-          {/* XML download */}
-          {['Issued', 'Submitted', 'Accepted'].includes(invoice.status) && (
+          {/* Export dropdown — groups PDF / Excel / XML */}
+          <div className="relative" ref={exportRef}>
             <button
-              onClick={downloadXml}
+              onClick={() => setExportOpen(o => !o)}
               className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-surface-container text-on-surface text-[13px] font-medium hover:bg-surface-container-high transition-colors"
             >
-              <Download className="h-4 w-4" />
-              XML
+              <FileDown className="h-4 w-4" />
+              Exportar
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${exportOpen ? 'rotate-180' : ''}`} />
             </button>
-          )}
+            <AnimatePresence>
+              {exportOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                  transition={{ duration: 0.12 }}
+                  className="absolute right-0 mt-1.5 w-44 bg-surface-container-lowest border border-outline-variant/15 rounded-xl shadow-lg overflow-hidden z-20"
+                >
+                  <button
+                    onClick={() => { exportInvoicePdf(invoice, issuerId); setExportOpen(false) }}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[13px] text-on-surface hover:bg-surface-container transition-colors"
+                  >
+                    <FileDown className="h-4 w-4 text-on-surface-variant" />
+                    Descargar PDF
+                  </button>
+                  <button
+                    onClick={() => { exportExcel(invoice, issuerName); setExportOpen(false) }}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[13px] text-on-surface hover:bg-surface-container transition-colors"
+                  >
+                    <FileSpreadsheet className="h-4 w-4 text-on-surface-variant" />
+                    Descargar Excel
+                  </button>
+                  {['Issued', 'Submitted', 'Accepted'].includes(invoice.status) && (
+                    <button
+                      onClick={() => { downloadXml(); setExportOpen(false) }}
+                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[13px] text-on-surface hover:bg-surface-container transition-colors border-t border-outline-variant/10"
+                    >
+                      <Download className="h-4 w-4 text-on-surface-variant" />
+                      Descargar XML
+                    </button>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
           {/* Draft actions */}
           {invoice.status === 'Draft' && (
             <>
               <button
-                onClick={() => cancel.mutate({ id: invoice.id, reason: 'Descartado por el usuario' })}
-                disabled={cancel.isPending}
-                className="h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
+                onClick={() => voidInvoice.mutate(invoice.id)}
+                disabled={voidInvoice.isPending}
+                className="flex items-center gap-1.5 h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
               >
-                <span className="flex items-center gap-1.5">
-                  <XCircle className="h-4 w-4" />
-                  Descartar
-                </span>
+                {voidInvoice.isPending
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : <XCircle className="h-4 w-4" />}
+                Descartar
               </button>
+
+              {/* Más — acciones secundarias (Proforma) */}
+              <div className="relative" ref={moreRef}>
+                <button
+                  onClick={() => setMoreOpen(o => !o)}
+                  className="flex items-center gap-1 h-9 px-3 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-colors"
+                  title="Más opciones"
+                >
+                  <Icon name="more_horiz" size={18} />
+                </button>
+                <AnimatePresence>
+                  {moreOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                      transition={{ duration: 0.12 }}
+                      className="absolute right-0 mt-1.5 w-52 bg-surface-container-lowest border border-outline-variant/15 rounded-xl shadow-lg overflow-hidden z-20"
+                    >
+                      <button
+                        onClick={() => { proforma.mutate(invoice.id); setMoreOpen(false) }}
+                        disabled={proforma.isPending}
+                        className="w-full flex items-center gap-2.5 px-4 py-2.5 text-[13px] text-on-surface hover:bg-surface-container transition-colors disabled:opacity-60"
+                        title="Documento de previsualización sin validez fiscal"
+                      >
+                        {proforma.isPending
+                          ? <Loader2 className="h-4 w-4 animate-spin text-on-surface-variant" />
+                          : <Icon name="description" size={16} className="text-on-surface-variant" />}
+                        Convertir a proforma
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
               <button
-                onClick={() => proforma.mutate(invoice.id)}
-                disabled={proforma.isPending}
-                className="h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
-                title="Convertir a proforma — documento de previsualización sin validez fiscal"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Icon name="description" size={16} />
-                  Proforma
-                </span>
-              </button>
-              <button
-                onClick={() => issue.mutate(invoice.id)}
+                onClick={() => setShowIssueConfirm(true)}
                 disabled={issue.isPending}
-                className="h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+                className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
               >
-                <span className="flex items-center gap-1.5">
-                  <Send className="h-4 w-4" />
-                  Emitir
-                </span>
+                {issue.isPending
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : <Send className="h-4 w-4" />}
+                Emitir
               </button>
             </>
           )}
@@ -230,24 +303,24 @@ export default function InvoiceDetailPage() {
           {invoice.status === 'Proforma' && (
             <>
               <button
-                onClick={() => cancel.mutate({ id: invoice.id, reason: 'Proforma descartada por el usuario' })}
-                disabled={cancel.isPending}
-                className="h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
+                onClick={() => voidInvoice.mutate(invoice.id)}
+                disabled={voidInvoice.isPending}
+                className="flex items-center gap-1.5 h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
               >
-                <span className="flex items-center gap-1.5">
-                  <XCircle className="h-4 w-4" />
-                  Descartar
-                </span>
+                {voidInvoice.isPending
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : <XCircle className="h-4 w-4" />}
+                Descartar
               </button>
               <button
-                onClick={() => issue.mutate(invoice.id)}
+                onClick={() => setShowIssueConfirm(true)}
                 disabled={issue.isPending}
-                className="h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+                className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
               >
-                <span className="flex items-center gap-1.5">
-                  <Send className="h-4 w-4" />
-                  Emitir factura
-                </span>
+                {issue.isPending
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : <Send className="h-4 w-4" />}
+                Emitir factura
               </button>
             </>
           )}
@@ -258,20 +331,23 @@ export default function InvoiceDetailPage() {
               <button
                 onClick={() => cancel.mutate({ id: invoice.id, reason: 'Anulada por el emisor' })}
                 disabled={cancel.isPending}
-                className="h-9 w-9 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-error-container hover:text-error transition-colors"
+                className="flex items-center gap-1.5 h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface-variant text-[13px] font-medium hover:bg-error-container hover:text-error hover:border-transparent transition-all disabled:opacity-60"
                 title="Anular factura"
               >
-                <Icon name="block" size={18} />
+                {cancel.isPending
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : <Icon name="block" size={16} />}
+                Anular
               </button>
               <button
                 onClick={() => submit.mutate(invoice.id)}
                 disabled={submit.isPending}
-                className="h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+                title="El envío a la AEAT es automático. Usa este botón si necesitas forzar el reenvío inmediato."
+                className="flex items-center gap-1.5 h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
               >
-                <span className="flex items-center gap-1.5">
-                  <ShieldCheck className="h-4 w-4" />
-                  Enviar a AEAT
-                </span>
+                {submit.isPending
+                  ? <><Loader2 className="h-4 w-4 animate-spin" />Enviando…</>
+                  : <><ShieldCheck className="h-4 w-4" />Reenviar a AEAT</>}
               </button>
             </>
           )}
@@ -281,12 +357,11 @@ export default function InvoiceDetailPage() {
             <button
               onClick={() => submit.mutate(invoice.id)}
               disabled={submit.isPending}
-              className="h-9 px-4 rounded-xl bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+              className="flex items-center gap-1.5 h-9 px-4 rounded-xl border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container-low transition-all disabled:opacity-60"
             >
-              <span className="flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4" />
-                Re-enviar a AEAT
-              </span>
+              {submit.isPending
+                ? <><Loader2 className="h-4 w-4 animate-spin" />Enviando…</>
+                : <><ShieldCheck className="h-4 w-4" />Reenviar</>}
             </button>
           )}
 
@@ -311,7 +386,7 @@ export default function InvoiceDetailPage() {
             <div>
               <p className="text-[13px] font-semibold text-amber-800 mb-1">Documento proforma — sin validez fiscal</p>
               <p className="text-[12px] text-amber-700">
-                Esta proforma es un documento informativo para el cliente. No está registrada en la AEAT ni tiene número oficial.
+                Esta proforma es un documento informativo para el cliente. No tiene número oficial de factura.
                 Cuando el cliente confirme, usa <strong>Emitir factura</strong> para generar la factura fiscal definitiva.
               </p>
             </div>
@@ -329,7 +404,7 @@ export default function InvoiceDetailPage() {
       )}
       {submit.error && (
         <div className="mb-4 px-4 py-3 rounded-xl bg-error-container text-error text-[13px]">
-          Error al enviar a AEAT. Inténtalo de nuevo.
+          Error al enviar la factura. Inténtalo de nuevo.
         </div>
       )}
 
@@ -343,9 +418,9 @@ export default function InvoiceDetailPage() {
                 Esta factura fue rechazada por la AEAT
               </p>
               <p className="text-[12px] text-red-700 leading-relaxed">
-                Consulta el libro registro VeriFactu para ver el código de error devuelto por la AEAT.
+                Consulta el registro de facturas para ver el detalle del error.
                 Una vez identificado el motivo, puedes usar el botón{' '}
-                <span className="font-semibold">Re-enviar a AEAT</span> para intentar el reenvío,
+                <span className="font-semibold">Reenviar</span> para intentar el reenvío,
                 o <span className="font-semibold">Rectificar</span> si la factura contiene un error
                 de datos que debes corregir primero.
               </p>
@@ -457,6 +532,18 @@ export default function InvoiceDetailPage() {
       </div>
     </motion.div>
 
+    {/* Emitir confirm — irreversible action */}
+    <ConfirmDialog
+      open={showIssueConfirm}
+      title="Emitir factura"
+      variant="warning"
+      confirmLabel="Sí, emitir"
+      cancelLabel="Cancelar"
+      message={`Vas a emitir la factura para ${invoice.customerName} por ${invoice.totalAmount.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' })}.\n\nUna vez emitida, la factura queda registrada y no puede modificarse ni eliminarse. Para corregir un error tendrás que emitir una factura rectificativa.`}
+      onConfirm={() => { setShowIssueConfirm(false); issue.mutate(invoice.id) }}
+      onCancel={() => setShowIssueConfirm(false)}
+    />
+
     {/* Rectify info dialog — explains the mandatory 2-step process */}
     <ConfirmDialog
       open={showRectifyInfo}
@@ -464,7 +551,7 @@ export default function InvoiceDetailPage() {
       variant="warning"
       confirmLabel="Crear factura rectificativa"
       cancelLabel="Cancelar"
-      message={`Una vez emitida, una factura no puede modificarse ni eliminarse (cadena VeriFactu inmutable). Para corregir un error debes seguir 2 pasos:\n\n① Esta factura rectificativa (R1) va dirigida a ${invoice.customerName} y anula fiscalmente la factura ${fullNum}.\n\n② Después crea una nueva factura correcta para el cliente o importe correcto.`}
+      message={`Una vez emitida, una factura no puede modificarse ni eliminarse. Para corregir un error debes seguir 2 pasos:\n\n① Esta factura rectificativa (R1) va dirigida a ${invoice.customerName} y anula fiscalmente la factura ${fullNum}.\n\n② Después crea una nueva factura correcta para el cliente o importe correcto.`}
       onConfirm={() => {
         setShowRectifyInfo(false)
         navigate(`/invoices/new?rectify=${invoice.id}`)

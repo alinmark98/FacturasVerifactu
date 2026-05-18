@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useForm, useFieldArray, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -32,9 +32,10 @@ const CATEGORY_OPTIONS: { value: InvoiceCategory; label: string; description: st
 ]
 
 const RECTIFY_TYPE_OPTIONS: { value: string; label: string; hint: string }[] = [
-  { value: 'R1', label: 'Error de contenido',    hint: 'Error en datos o base legal de la factura original' },
-  { value: 'R2', label: 'Insolvencia (Art. 80.1)', hint: 'Deudor declarado en concurso de acreedores' },
-  { value: 'R3', label: 'Crédito incobrable (Art. 80.2)', hint: 'Crédito total o parcialmente incobrable' },
+  { value: 'R1', label: 'Error en la factura',        hint: 'Datos incorrectos, NIF erróneo, importe equivocado...' },
+  { value: 'R2', label: 'Cliente en concurso',         hint: 'Deudor declarado en concurso de acreedores (Art. 80.1)' },
+  { value: 'R3', label: 'Impago incobrable',           hint: 'Crédito total o parcialmente incobrable (Art. 80.2)' },
+  { value: 'R4', label: 'Corrección de simplificada',  hint: 'Sustitución o corrección de una factura simplificada' },
 ]
 
 // ── Zod schema ────────────────────────────────────────────────────────────────
@@ -101,7 +102,8 @@ function categoryToInvoiceType(category: InvoiceCategory, rectifyType?: string):
 export default function InvoiceCreatePage() {
   const navigate        = useNavigate()
   const [searchParams]  = useSearchParams()
-  const rectifyId       = searchParams.get('rectify') // invoice ID to rectify, if any
+  const rectifyId       = searchParams.get('rectify')    // invoice ID to rectify, if any
+  const presetCustomerId = searchParams.get('customerId') // pre-select customer from client list
   const createInvoice   = useCreateInvoice()
   const issuerId        = useAuthStore((s) => s.user?.tenantId ?? '')
   const [createdId, setCreatedId] = useState<string | null>(null)
@@ -111,7 +113,9 @@ export default function InvoiceCreatePage() {
   // Whether we're loading the original invoice detail (for line pre-fill)
   const [loadingOriginal, setLoadingOriginal] = useState(false)
 
-  const { register, control, handleSubmit, watch, setValue, formState: { errors } } =
+  const [step, setStep] = useState<1 | 2>(1)
+
+  const { register, control, handleSubmit, watch, setValue, trigger, formState: { errors } } =
     useForm<FormValues>({
       resolver: zodResolver(schema),
       defaultValues: {
@@ -129,6 +133,19 @@ export default function InvoiceCreatePage() {
   const seriesCode = watch('seriesCode')
   const category   = watch('category')
   const rectifyType = watch('rectifyType')
+  const issueDate  = watch('issueDate')
+
+  const issueDateWarning = useMemo(() => {
+    if (!issueDate) return null
+    const d = new Date(issueDate)
+    if (isNaN(d.getTime())) return null
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const diffDays = Math.floor((today.getTime() - d.getTime()) / 86_400_000)
+    if (diffDays > 30) return `La fecha es de hace ${diffDays} días. Comprueba que el período de facturación es correcto.`
+    if (diffDays < 0)  return 'La fecha de emisión es posterior a hoy.'
+    return null
+  }, [issueDate])
 
   const isRectifying = category === 'rectifying'
 
@@ -164,6 +181,11 @@ export default function InvoiceCreatePage() {
     }).catch(() => { /* silently ignore — user can select manually */ })
   }, [rectifyId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Pre-select customer when arriving from /counterparties via ?customerId=<id>
+  useEffect(() => {
+    if (presetCustomerId && !rectifyId) setValue('customerId', presetCustomerId)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   // When original invoice is selected: auto-fill customer + lines
   const handleOriginalInvoiceSelect = async (inv: InvoiceSummary | null) => {
     setOriginalInvoice(inv)
@@ -197,12 +219,20 @@ export default function InvoiceCreatePage() {
       setValue('customerId', '')
       // Restore default series for normal invoices
       const current = watch('seriesCode')
-      if (current === 'R') setValue('seriesCode', 'F')
+      if (current.toUpperCase().startsWith('R')) setValue('seriesCode', 'F')
     } else {
       // Suggest 'R' as series prefix for rectifying invoices
       setValue('seriesCode', 'R')
     }
   }, [isRectifying]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const advanceToStep2 = useCallback(async () => {
+    const step1Fields: (keyof FormValues)[] = ['customerId', 'issueDate', 'seriesCode']
+    if (isRectifying) step1Fields.push('rectificationReason')
+    const ok = await trigger(step1Fields)
+    if (isRectifying && !originalInvoice) return
+    if (ok) setStep(2)
+  }, [trigger, isRectifying, originalInvoice])
 
   const totals = (lines ?? []).reduce(
     (acc, l) => {
@@ -259,7 +289,7 @@ export default function InvoiceCreatePage() {
         <p className="text-[14px] text-on-surface-variant mb-6 max-w-xs">
           {rectifyId
             ? 'Paso 1 completado. Emite esta rectificativa y después crea la nueva factura correcta.'
-            : 'La factura ha quedado guardada como borrador. Emítela para registrarla en VeriFactu.'}
+            : 'La factura ha quedado guardada como borrador. Emítela para asignarle número oficial.'}
         </p>
 
         {/* Step 2 reminder when rectifying */}
@@ -302,24 +332,50 @@ export default function InvoiceCreatePage() {
   return (
     <div className="max-w-2xl mx-auto pb-28">
       {/* Header */}
-      <div className="flex items-center gap-3 mb-8">
+      <div className="flex items-center gap-3 mb-6">
         <button
-          onClick={() => navigate('/invoices')}
+          onClick={() => step === 2 ? setStep(1) : navigate('/invoices')}
           className="h-9 w-9 rounded-xl flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all"
         >
           <Icon name="arrow_back" size={20} />
         </button>
-        <div>
+        <div className="flex-1">
           <h1 className="text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
             {rectifyId ? 'Rectificar factura' : 'Nueva factura'}
           </h1>
-          <p className="text-[13px] text-on-surface-variant mt-1">
-            {rectifyId ? 'Paso 1 de 2 — crea la rectificativa' : 'Rellena los datos y guarda el borrador'}
-          </p>
         </div>
       </div>
 
+      {/* Step indicator */}
+      <div className="flex items-center gap-3 mb-8">
+        {(['Datos básicos', 'Líneas y notas'] as const).map((label, i) => {
+          const s = i + 1
+          const active = step === s
+          const done = step > s
+          return (
+            <div key={s} className="flex items-center gap-2">
+              {i > 0 && <div className={`h-px w-8 flex-shrink-0 ${done || active ? 'bg-primary' : 'bg-outline-variant/30'}`} />}
+              <div className="flex items-center gap-2">
+                <div className={`h-6 w-6 rounded-full flex items-center justify-center text-[11px] font-bold flex-shrink-0 transition-all ${
+                  done ? 'bg-primary text-white' : active ? 'bg-primary text-white' : 'bg-surface-container text-on-surface-variant'
+                }`}>
+                  {done ? <Icon name="check" size={12} className="text-white" /> : s}
+                </div>
+                <span className={`text-[13px] font-medium ${active ? 'text-on-surface' : 'text-on-surface-variant'}`}>
+                  {label}
+                </span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+
+        {/* ══ STEP 1 ══════════════════════════════════════════════════════════ */}
+        <AnimatePresence mode="wait">
+        {step === 1 && (
+          <motion.div key="step1" initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }} transition={{ duration: 0.2 }} className="space-y-4">
 
         {/* ── Tipo de factura ──────────────────────────────────────────────── */}
         <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
@@ -449,7 +505,6 @@ export default function InvoiceCreatePage() {
                           </div>
                           <div>
                             <p className="text-[13px] font-semibold text-gray-800">
-                              <span className="font-mono text-amber-700 mr-1.5">{opt.value}</span>
                               {opt.label}
                             </p>
                             <p className="text-[11.5px] text-gray-500 mt-0.5">{opt.hint}</p>
@@ -574,13 +629,21 @@ export default function InvoiceCreatePage() {
             />
 
             <div className="grid grid-cols-2 gap-4">
-              <Input
-                label="Fecha de emisión"
-                type="date"
-                required
-                error={errors.issueDate?.message}
-                {...register('issueDate')}
-              />
+              <div className="flex flex-col gap-1.5">
+                <Input
+                  label="Fecha de emisión"
+                  type="date"
+                  required
+                  error={errors.issueDate?.message}
+                  {...register('issueDate')}
+                />
+                {issueDateWarning && (
+                  <p className="text-[12px] text-amber-700 flex items-center gap-1">
+                    <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
+                    {issueDateWarning}
+                  </p>
+                )}
+              </div>
               <div className="flex flex-col gap-1.5">
                 <span className="text-[13px] font-medium text-on-surface-variant">Serie</span>
                 <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
@@ -609,13 +672,21 @@ export default function InvoiceCreatePage() {
               </p>
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <Input
-                label="Fecha de emisión"
-                type="date"
-                required
-                error={errors.issueDate?.message}
-                {...register('issueDate')}
-              />
+              <div className="flex flex-col gap-1.5">
+                <Input
+                  label="Fecha de emisión"
+                  type="date"
+                  required
+                  error={errors.issueDate?.message}
+                  {...register('issueDate')}
+                />
+                {issueDateWarning && (
+                  <p className="text-[12px] text-amber-700 flex items-center gap-1">
+                    <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
+                    {issueDateWarning}
+                  </p>
+                )}
+              </div>
               <div className="flex flex-col gap-1.5">
                 <span className="text-[13px] font-medium text-on-surface-variant">Serie</span>
                 <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
@@ -633,6 +704,13 @@ export default function InvoiceCreatePage() {
             </div>
           </div>
         )}
+
+          </motion.div>
+        )}
+
+        {/* ══ STEP 2 ══════════════════════════════════════════════════════════ */}
+        {step === 2 && (
+          <motion.div key="step2" initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.2 }} className="space-y-4">
 
         {/* ── Líneas ──────────────────────────────────────────────────────── */}
         <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
@@ -750,29 +828,54 @@ export default function InvoiceCreatePage() {
                 Error al guardar la factura. Verifica que el servidor esté activo.
               </p>
         )}
+
+          </motion.div>
+        )}
+        </AnimatePresence>
       </form>
 
       {/* Fixed footer */}
-      <div className="fixed bottom-0 left-[200px] right-0 z-20 backdrop-blur-md bg-background/80 border-t border-outline-variant/10 px-8 py-4">
+      <div className="fixed bottom-0 left-0 md:left-[200px] right-0 z-20 backdrop-blur-md bg-background/80 border-t border-outline-variant/10 px-4 md:px-8 py-4">
         <div className="max-w-2xl mx-auto flex justify-end gap-3">
-          <button
-            type="button"
-            onClick={() => navigate('/invoices')}
-            className="px-5 py-2.5 rounded-xl border border-outline-variant/30 text-on-surface font-semibold text-sm hover:bg-surface-container-low transition-all"
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            onClick={handleSubmit(onSubmit)}
-            disabled={createInvoice.isPending || (isRectifying && !originalInvoice)}
-            className="flex items-center gap-2 bg-primary text-white font-semibold px-6 py-2.5 rounded-full text-sm hover:brightness-110 transition-all disabled:opacity-60"
-          >
-            {createInvoice.isPending
-              ? <><Loader2 className="h-4 w-4 animate-spin" /> Guardando...</>
-              : <>Guardar borrador <Icon name="arrow_forward" size={16} className="text-white" /></>
-            }
-          </button>
+          {step === 1 ? (
+            <>
+              <button
+                type="button"
+                onClick={() => navigate('/invoices')}
+                className="px-5 py-2.5 rounded-xl border border-outline-variant/30 text-on-surface font-semibold text-sm hover:bg-surface-container-low transition-all"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={advanceToStep2}
+                className="flex items-center gap-2 bg-primary text-white font-semibold px-6 py-2.5 rounded-full text-sm hover:brightness-110 transition-all"
+              >
+                Siguiente <Icon name="arrow_forward" size={16} className="text-white" />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="px-5 py-2.5 rounded-xl border border-outline-variant/30 text-on-surface font-semibold text-sm hover:bg-surface-container-low transition-all"
+              >
+                Atrás
+              </button>
+              <button
+                type="submit"
+                onClick={handleSubmit(onSubmit)}
+                disabled={createInvoice.isPending || (isRectifying && !originalInvoice)}
+                className="flex items-center gap-2 bg-primary text-white font-semibold px-6 py-2.5 rounded-full text-sm hover:brightness-110 transition-all disabled:opacity-60"
+              >
+                {createInvoice.isPending
+                  ? <><Loader2 className="h-4 w-4 animate-spin" /> Guardando...</>
+                  : <>Guardar borrador <Icon name="arrow_forward" size={16} className="text-white" /></>
+                }
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

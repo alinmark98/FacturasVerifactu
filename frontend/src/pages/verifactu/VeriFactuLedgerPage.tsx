@@ -4,16 +4,29 @@ import { ShieldCheck, Hash, CheckCircle2, AlertTriangle, ChevronLeft, ChevronRig
 import { Badge } from '../../components/ui/Badge'
 import { useVeriFactuLedger, LEDGER_PAGE_SIZE } from '../../hooks/useInvoices'
 import { formatDate, formatHash, formatEuro } from '../../utils/formatters'
+import { isPlanForbiddenError } from '../../utils/planGate'
+import PlanUpgradeBanner from '../../components/ui/PlanUpgradeBanner'
 
 export default function VeriFactuLedgerPage() {
-  const [page, setPage]           = useState(1)
-  const [verifying, setVerifying] = useState(false)
-  const [chainValid, setChainValid] = useState<boolean | null>(null)
+  // CA-003: cursor stack — each entry is an afterSequence value.
+  // [0] = first page cursor (sequence > 0). Pushing nextCursor advances forward.
+  const [cursorStack, setCursorStack] = useState<number[]>([0])
+  const [verifying, setVerifying]     = useState(false)
+  const [chainValid, setChainValid]   = useState<boolean | null>(null)
 
-  const { data: entries = [], isLoading, isFetching } = useVeriFactuLedger(page)
+  const currentCursor = cursorStack[cursorStack.length - 1]
+  const { data, isLoading, isFetching, error } = useVeriFactuLedger(currentCursor)
 
-  const hasNextPage = entries.length === LEDGER_PAGE_SIZE
-  const hasPrevPage = page > 1
+  if (isPlanForbiddenError(error)) return (
+    <PlanUpgradeBanner message="Esta función requiere el plan Compliance." className="mt-4" />
+  )
+
+  const entries    = data?.items ?? []
+  const hasMore    = data?.hasMore ?? false
+  const nextCursor = data?.nextCursor ?? null
+  const pageNumber = cursorStack.length
+  const hasPrevPage = cursorStack.length > 1
+  const hasNextPage = hasMore && nextCursor !== null
 
   // Client-side chain integrity check for the current page
   const verifyChain = async () => {
@@ -30,8 +43,14 @@ export default function VeriFactuLedgerPage() {
     setVerifying(false)
   }
 
-  const goToPage = (n: number) => {
-    setPage(n)
+  const goNext = () => {
+    if (nextCursor === null) return
+    setCursorStack((s) => [...s, nextCursor])
+    setChainValid(null)
+  }
+
+  const goPrev = () => {
+    setCursorStack((s) => s.slice(0, -1))
     setChainValid(null)
   }
 
@@ -40,9 +59,9 @@ export default function VeriFactuLedgerPage() {
       {/* Header */}
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Registro VeriFactu</h1>
+          <h1 className="text-2xl font-semibold text-gray-900">Registro de facturas</h1>
           <p className="text-gray-500 text-sm mt-0.5">
-            Cadena de hash inmutable conforme al RD 1007/2023.
+            Historial inmutable de todas las facturas emitidas.
             {entries.length > 0 && ` ${entries.length} registro${entries.length !== 1 ? 's' : ''} en esta página.`}
           </p>
         </div>
@@ -157,7 +176,7 @@ export default function VeriFactuLedgerPage() {
             <div className="text-center py-16">
               <ShieldCheck className="h-10 w-10 text-gray-200 mx-auto mb-3" />
               <p className="text-sm text-gray-500">
-                No hay registros aún. El libro VeriFactu se poblará cuando emitas tu primera factura.
+                Emite tu primera factura para ver el registro aquí.
               </p>
             </div>
           )}
@@ -166,16 +185,16 @@ export default function VeriFactuLedgerPage() {
           {(hasPrevPage || hasNextPage) && (
             <div className="flex items-center justify-between px-5 py-3 border-t border-gray-100">
               <button
-                onClick={() => goToPage(page - 1)}
+                onClick={goPrev}
                 disabled={!hasPrevPage || isFetching}
                 className="flex items-center gap-1 h-8 px-3 rounded-lg text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <ChevronLeft className="h-4 w-4" />
                 Anterior
               </button>
-              <span className="text-xs text-gray-400">Página {page}</span>
+              <span className="text-xs text-gray-400">Página {pageNumber}</span>
               <button
-                onClick={() => goToPage(page + 1)}
+                onClick={goNext}
                 disabled={!hasNextPage || isFetching}
                 className="flex items-center gap-1 h-8 px-3 rounded-lg text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >

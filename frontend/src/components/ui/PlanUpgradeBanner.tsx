@@ -1,4 +1,5 @@
 import { Zap } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 interface Props {
   message?: string
@@ -17,7 +18,20 @@ export default function PlanUpgradeBanner({ message, className = '' }: Props) {
           <p className="text-[12px] text-amber-800 leading-relaxed">
             {message ?? 'Esta función no está disponible en tu plan actual.'}
             {' '}
-            Contacta con soporte o visita la página de planes para activar Starter o superior.
+            <Link
+              to="/settings?tab=plan"
+              className="font-semibold underline underline-offset-2 hover:text-amber-900 transition-colors"
+            >
+              Ver planes disponibles
+            </Link>
+            {' '}o escríbenos a{' '}
+            <a
+              href="mailto:soporte@facturas.app"
+              className="font-semibold underline underline-offset-2 hover:text-amber-900 transition-colors"
+            >
+              soporte@facturas.app
+            </a>
+            .
           </p>
         </div>
       </div>

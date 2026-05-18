@@ -17,11 +17,11 @@ const statusConfig: Record<InvoiceStatus, { label: string; bg: string; text: str
   Draft:     { label: 'Borrador',   bg: 'bg-surface-container-high',  text: 'text-on-surface-variant' },
   Proforma:  { label: 'Proforma',   bg: 'bg-secondary-fixed',          text: 'text-on-secondary-fixed-variant' },
   Issued:    { label: 'Emitida',    bg: 'bg-tertiary-fixed',           text: 'text-on-tertiary-fixed-variant' },
-  Submitted: { label: 'En AEAT',    bg: 'bg-secondary-fixed',          text: 'text-on-secondary-fixed-variant' },
-  Accepted:  { label: 'Aceptada',   bg: 'bg-primary-fixed',            text: 'text-on-primary-fixed-variant' },
+  Submitted: { label: 'Enviada',     bg: 'bg-secondary-fixed',          text: 'text-on-secondary-fixed-variant' },
+  Accepted:  { label: 'Confirmada',  bg: 'bg-primary-fixed',            text: 'text-on-primary-fixed-variant' },
   Rejected:  { label: 'Rechazada',  bg: 'bg-error-container',          text: 'text-on-error-container' },
   Cancelled: { label: 'Anulada',    bg: 'bg-error-container',          text: 'text-on-error-container' },
-  Voided:    { label: 'Anulada',    bg: 'bg-error-container',          text: 'text-on-error-container' },
+  Voided:    { label: 'Descartada', bg: 'bg-surface-container-high',   text: 'text-on-surface-variant' },
   Rectified: { label: 'Rectificada',bg: 'bg-surface-container-high',   text: 'text-on-surface-variant' },
 }
 
@@ -29,9 +29,9 @@ const container = { hidden: {}, show: { transition: { staggerChildren: 0.06 } } 
 const item      = { hidden: { opacity: 0, y: 12 }, show: { opacity: 1, y: 0, transition: { duration: 0.25 } } }
 
 export default function DashboardPage() {
-  const navigate = useNavigate()
-  const user     = useAuthStore((s) => s.user)
-  const { data } = useInvoices({ pageSize: 6 })
+  const navigate          = useNavigate()
+  const user              = useAuthStore((s) => s.user)
+  const { data, isLoading } = useInvoices({ pageSize: 6 })
 
   const stats = {
     totalAmount:  data?.stats?.totalAmountThisMonth  ?? 0,
@@ -62,11 +62,24 @@ export default function DashboardPage() {
       </motion.div>
 
       {/* KPIs */}
-      <motion.div variants={item} className="grid grid-cols-4 gap-4 mb-8">
-        <KpiCard icon="trending_up"  label="Facturado este mes"   value={formatEuro(stats.totalAmount)} />
-        <KpiCard icon="description"  label="Facturas emitidas"    value={String(stats.totalIssued)} />
-        <KpiCard icon="schedule"     label="Pendientes de envío"  value={String(stats.pending)} />
-        <KpiCard icon="verified"     label="Aceptadas por AEAT"   value={String(stats.accepted)} />
+      <motion.div variants={item} className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        {isLoading ? (
+          <>
+            {[...Array(4)].map((_, i) => (
+              <div key={i} className="bg-surface-container-lowest p-6 rounded-[24px] border border-outline-variant/5 animate-pulse">
+                <div className="h-2.5 bg-surface-container rounded-full w-28 mb-5" />
+                <div className="h-8 bg-surface-container rounded-full w-20" />
+              </div>
+            ))}
+          </>
+        ) : (
+          <>
+            <KpiCard icon="trending_up"  label="Facturado este mes"   value={formatEuro(stats.totalAmount)} />
+            <KpiCard icon="description"  label="Facturas emitidas"    value={String(stats.totalIssued)} />
+            <KpiCard icon="schedule"     label="Pendientes de envío"  value={String(stats.pending)} />
+            <KpiCard icon="verified"     label="Confirmadas"           value={String(stats.accepted)} />
+          </>
+        )}
       </motion.div>
 
       {/* Recent invoices */}
@@ -85,7 +98,19 @@ export default function DashboardPage() {
           </button>
         </div>
 
-        {!recentInvoices.length ? (
+        {isLoading ? (
+          <div>
+            {[...Array(6)].map((_, i) => (
+              <div key={i} className="grid grid-cols-[auto_1fr_1fr_auto_auto] gap-4 items-center px-8 py-4 border-b border-outline-variant/5 last:border-0 animate-pulse">
+                <div className="h-8 w-8 rounded-full bg-surface-container flex-shrink-0" />
+                <div className="h-3 bg-surface-container rounded-full w-36" />
+                <div className="h-3 bg-surface-container rounded-full w-24" />
+                <div className="h-6 bg-surface-container rounded-full w-20" />
+                <div className="h-3 bg-surface-container rounded-full w-16 ml-auto" />
+              </div>
+            ))}
+          </div>
+        ) : !recentInvoices.length ? (
           <div className="flex flex-col items-center justify-center py-16 px-6 text-center">
             <div className="h-12 w-12 rounded-2xl bg-surface-container flex items-center justify-center mb-4">
               <Icon name="description" size={24} className="text-outline-variant" />
@@ -160,7 +185,7 @@ export default function DashboardPage() {
               onClick={() => navigate('/verifactu')}
               className="bg-surface-container-lowest text-primary px-6 py-2.5 rounded-full font-bold text-sm"
             >
-              Ver registro VeriFactu
+              Ver registro de facturas
             </button>
           </div>
           <div className="absolute -right-10 -bottom-10 w-64 h-64 bg-white/10 rounded-full blur-3xl" />

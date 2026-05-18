@@ -64,7 +64,8 @@ public sealed class IssuerRepository : IIssuerRepository
             .Take(pageSize)
             .Select(i => new IssuerSummary(
                 i.Id, i.TaxId, i.Name, i.TradeName, i.Email, i.Phone,
-                i.City, i.CertificateThumbprint, i.IsActive, i.IsSuperAdmin, i.CreatedAt))
+                i.City, i.CertificateThumbprint, i.IsActive, i.IsSuperAdmin, i.CreatedAt,
+                i.Plan, i.ComplianceMode, i.PlanChangedAt))
             .ToListAsync(ct);
 
         return (items, total);

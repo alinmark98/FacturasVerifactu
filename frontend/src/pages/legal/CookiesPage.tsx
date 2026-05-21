@@ -78,6 +78,32 @@ export default function CookiesPage() {
                     </td>
                     <td className="py-2.5">1 año</td>
                   </tr>
+                  <tr>
+                    <td className="py-2.5 pr-4 font-mono text-xs">__stripe_mid</td>
+                    <td className="py-2.5 pr-4">
+                      Identificador de dispositivo utilizado por Stripe para la prevención del fraude
+                      en pagos. Se establece cuando el usuario accede a la pantalla de pago.
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700">
+                        Técnica · Stripe (tercero)
+                      </span>
+                    </td>
+                    <td className="py-2.5">1 año</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 pr-4 font-mono text-xs">__stripe_sid</td>
+                    <td className="py-2.5 pr-4">
+                      Identificador de sesión de pago utilizado por Stripe para vincular la sesión
+                      de navegación con la transacción y prevenir el fraude.
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700">
+                        Técnica · Stripe (tercero)
+                      </span>
+                    </td>
+                    <td className="py-2.5">30 minutos</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
@@ -109,9 +135,15 @@ export default function CookiesPage() {
               <li>
                 <strong>Borrador de factura</strong>{' '}
                 (<code className="text-xs bg-surface-container px-1 py-0.5 rounded font-mono">guest_invoice_draft</code>):
-                almacena temporalmente el formulario de la página <em>/crear</em> para que el usuario no pierda
+                almacena temporalmente el formulario de la página <em>/factura</em> para que el usuario no pierda
                 sus datos al cerrar el navegador. Se elimina automáticamente a los 7 días o cuando el usuario
                 genera o descarta la factura.
+              </li>
+              <li>
+                <strong>Borrador de presupuesto</strong>{' '}
+                (<code className="text-xs bg-surface-container px-1 py-0.5 rounded font-mono">guest_quote_draft</code>):
+                almacena temporalmente el formulario de la página <em>/presupuesto</em>. Se elimina automáticamente
+                a los 7 días o cuando el usuario genera o descarta el presupuesto.
               </li>
               <li>
                 <strong>Consentimiento de cookies</strong>{' '}
@@ -128,15 +160,34 @@ export default function CookiesPage() {
           <section className="space-y-3">
             <h2 className="text-base font-semibold text-on-surface">5. Cookies de terceros</h2>
             <p className="text-sm text-on-surface-variant leading-relaxed">
-              facturas.app <strong>no instala cookies de terceros</strong>. No se integran herramientas de analítica
-              (Google Analytics, Hotjar, etc.), publicidad (Google Ads, Meta Pixel, etc.) ni botones de redes sociales
-              que generen cookies externas.
+              facturas.app no integra herramientas de analítica (Google Analytics, Hotjar, etc.), publicidad
+              (Google Ads, Meta Pixel, etc.) ni botones de redes sociales. Las únicas cookies de terceros presentes
+              son las siguientes, estrictamente necesarias para la funcionalidad del servicio:
             </p>
+            <ul className="text-sm text-on-surface-variant leading-relaxed list-disc pl-5 space-y-2">
+              <li>
+                <strong>Stripe, Inc.</strong> — Las cookies <code className="text-xs bg-surface-container px-1 py-0.5 rounded font-mono">__stripe_mid</code> y{' '}
+                <code className="text-xs bg-surface-container px-1 py-0.5 rounded font-mono">__stripe_sid</code> son establecidas
+                por Stripe cuando el usuario accede a la pasarela de pago para contratar o modificar un plan. Su finalidad es
+                exclusivamente la prevención del fraude en transacciones. No se utilizan con fines publicitarios ni de
+                seguimiento. Más información en la{' '}
+                <a href="https://stripe.com/es/privacy" target="_blank" rel="noopener noreferrer" className="text-primary underline">
+                  política de privacidad de Stripe
+                </a>.
+              </li>
+              <li>
+                <strong>Google (OAuth 2.0)</strong> — La funcionalidad de inicio de sesión con Google implica una redirección
+                a los servidores de Google para la autenticación. En dicho proceso, Google puede establecer sus propias cookies
+                conforme a su{' '}
+                <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary underline">
+                  política de privacidad
+                </a>.
+                facturas.app no controla ni tiene acceso a dichas cookies.
+              </li>
+            </ul>
             <p className="text-sm text-on-surface-variant leading-relaxed">
-              La funcionalidad de inicio de sesión con Google (OAuth 2.0) implica una redirección a los servidores de
-              Google para la autenticación. En dicho proceso, Google puede establecer sus propias cookies conforme a su
-              política de privacidad (<a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary underline">policies.google.com/privacy</a>).
-              facturas.app no controla ni tiene acceso a dichas cookies.
+              Las cookies de Stripe y Google están exentas del requisito de consentimiento previo por ser técnicamente
+              necesarias para la prestación del servicio contratado (Art. 22.2 LSSI-CE · Art. 6.1.b RGPD).
             </p>
           </section>
 

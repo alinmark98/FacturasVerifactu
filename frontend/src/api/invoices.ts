@@ -4,6 +4,7 @@ import type {
   InvoiceSummary,
   PaginatedInvoicesResponse,
   LedgerEntry,
+  LedgerPage,
 } from '../types/invoice.types'
 
 export interface ListInvoicesParams {
@@ -23,6 +24,7 @@ export interface CreateInvoiceLinePayload {
   taxType: string       // 'IVA' | 'IGIC' | 'IPSI'
   taxRate: number
   discountRate?: number
+  withholdingRate?: number
 }
 
 export interface CreateInvoicePayload {
@@ -77,6 +79,10 @@ export const invoicesApi = {
     await apiClient.post(`/invoices/${id}/cancel`, { reason })
   },
 
+  voidInvoice: async (id: string): Promise<void> => {
+    await apiClient.delete(`/invoices/${id}`)
+  },
+
   getXml: async (id: string): Promise<string> => {
     const { data } = await apiClient.get(`/invoices/${id}/xml`, {
       headers: { Accept: 'application/xml' },
@@ -85,13 +91,21 @@ export const invoicesApi = {
     return data
   },
 
-  getLedger: async (params: { issuerId: string; page?: number; pageSize?: number }): Promise<LedgerEntry[]> => {
+  getLedger: async (params: { issuerId: string; afterSequence?: number; pageSize?: number }): Promise<LedgerPage> => {
     const { data } = await apiClient.get('/invoices/ledger', { params })
     return data
   },
 
   // Returns the VeriFactu QR as a base64 PNG string, or null if not available
   // (draft invoices have no VeriFactu hash yet).
+  duplicate: async (id: string): Promise<InvoiceDetail> => {
+    const key = crypto.randomUUID()
+    const { data } = await apiClient.post(`/invoices/${id}/duplicate`, {}, {
+      headers: { 'Idempotency-Key': key },
+    })
+    return data
+  },
+
   getQrBase64: async (id: string): Promise<string | null> => {
     try {
       const { data } = await apiClient.get(`/invoices/${id}/qr`, {

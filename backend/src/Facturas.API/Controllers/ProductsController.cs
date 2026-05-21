@@ -28,17 +28,27 @@ public sealed class ProductsController : ControllerBase
     // ── List ──────────────────────────────────────────────────────────────────
 
     [HttpGet]
-    [SwaggerOperation(Summary = "List active products for an issuer (with optional full-text search)")]
+    [SwaggerOperation(Summary = "List active products for an issuer (with optional full-text search + optional pagination)")]
     [ProducesResponseType(typeof(IReadOnlyList<ProductResponseDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> List(
         [FromQuery] Guid    issuerId,
-        [FromQuery] string? search = null,
-        CancellationToken   ct     = default)
+        [FromQuery] string? search   = null,
+        [FromQuery] int?    page     = null,
+        [FromQuery] int?    pageSize = null,
+        CancellationToken   ct       = default)
     {
-        // Guard: caller must only access their own tenant's products.
         var callerTenantId = User.FindFirst("tenantId")?.Value;
         if (!Guid.TryParse(callerTenantId, out var callerId) || callerId != issuerId)
             return Forbid();
+
+        if (page.HasValue && pageSize.HasValue)
+        {
+            var p  = Math.Max(1, page.Value);
+            var ps = Math.Clamp(pageSize.Value, 1, 200);
+            var (items, total) = await _products.GetPagedAsync(issuerId, search, p, ps, ct);
+            return Ok(new PagedResult<ProductResponseDto>(
+                items.Select(MapToDto).ToList(), total, p, ps));
+        }
 
         var list = await _products.GetByIssuerAsync(issuerId, search, ct);
         return Ok(list.Select(MapToDto));

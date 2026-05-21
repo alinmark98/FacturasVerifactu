@@ -1,21 +1,29 @@
-using System.Net;
-using System.Text;
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace Facturas.API.Middleware;
 
 /// <summary>
-/// Enforces idempotency for POST requests that include an Idempotency-Key header.
-/// If a key has been seen before and the original request succeeded (2xx), the cached
-/// response body and status code are returned without executing the handler again.
+/// PG-005: Idempotency middleware — prevents duplicate state mutations on HTTP retry.
 ///
-/// Cache TTL: 24 hours — long enough to cover any realistic retry window.
-/// Only POST requests are guarded; GET/PUT/PATCH/DELETE are naturally idempotent.
+/// Usage: include an Idempotency-Key header on POST/PATCH requests.
+/// The first successful 2xx response is cached for 24 hours.
+/// Subsequent requests with the same key+path return the cached response immediately.
+///
+/// FIXES vs original implementation:
+///   - Cache key now scoped to path (prevents cross-endpoint key collision).
+///   - Per-key SemaphoreSlim prevents concurrent duplicate requests from both
+///     reaching the handler (double-execution on simultaneous retries).
 /// </summary>
 public sealed class IdempotencyMiddleware
 {
+    // Per-key locks — not cleaned up (memory bounded by cache TTL + typical request volume).
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
+
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(24);
-    private const string HeaderName = "Idempotency-Key";
+    private const string HeaderName   = "Idempotency-Key";
+    private const string ReplayHeader = "X-Idempotency-Replayed";
+    private const int    MaxKeyLength = 255;
 
     private readonly RequestDelegate _next;
     private readonly IMemoryCache    _cache;
@@ -33,8 +41,8 @@ public sealed class IdempotencyMiddleware
 
     public async Task InvokeAsync(HttpContext ctx)
     {
-        // Only guard POST requests with the header present
-        if (!HttpMethods.IsPost(ctx.Request.Method) ||
+        // Only guard non-idempotent methods that carry an Idempotency-Key header
+        if ((!HttpMethods.IsPost(ctx.Request.Method) && !HttpMethods.IsPatch(ctx.Request.Method)) ||
             !ctx.Request.Headers.TryGetValue(HeaderName, out var keyValues))
         {
             await _next(ctx);
@@ -42,25 +50,53 @@ public sealed class IdempotencyMiddleware
         }
 
         var key = keyValues.ToString().Trim();
-        if (string.IsNullOrEmpty(key) || key.Length > 128)
+        if (string.IsNullOrEmpty(key) || key.Length > MaxKeyLength)
         {
             await _next(ctx);
             return;
         }
 
-        var cacheKey = $"idempotency:{key}";
+        // Scope to path: same key on different endpoints must not collide
+        var cacheKey = $"idp:{ctx.Request.Path}:{key}";
 
-        if (_cache.TryGetValue(cacheKey, out CachedResponse? cached) && cached is not null)
-        {
-            _logger.LogInformation("Idempotency hit for key {Key}, returning cached {Status}", key, cached.StatusCode);
-            ctx.Response.StatusCode  = cached.StatusCode;
-            ctx.Response.ContentType = cached.ContentType;
-            ctx.Response.Headers["X-Idempotency-Replayed"] = "true";
-            await ctx.Response.Body.WriteAsync(cached.Body);
+        // Fast path: cached response already available
+        if (await TryReplayAsync(ctx, cacheKey))
             return;
-        }
 
-        // Buffer the response so we can inspect and cache it
+        // Slow path: acquire per-key semaphore to prevent concurrent duplicate execution
+        var semaphore = _locks.GetOrAdd(cacheKey, _ => new SemaphoreSlim(1, 1));
+        await semaphore.WaitAsync(ctx.RequestAborted);
+        try
+        {
+            // Double-check after acquiring the lock
+            if (await TryReplayAsync(ctx, cacheKey))
+                return;
+
+            await ExecuteAndCacheAsync(ctx, cacheKey, key);
+        }
+        finally
+        {
+            semaphore.Release();
+        }
+    }
+
+    private async Task<bool> TryReplayAsync(HttpContext ctx, string cacheKey)
+    {
+        if (!_cache.TryGetValue(cacheKey, out CachedResponse? cached) || cached is null)
+            return false;
+
+        ctx.Response.StatusCode  = cached.StatusCode;
+        ctx.Response.ContentType = cached.ContentType;
+        ctx.Response.Headers[ReplayHeader] = "true";
+        await ctx.Response.Body.WriteAsync(cached.Body);
+
+        _logger.LogInformation(
+            "Idempotency replay: key={Key} → {Status}", cacheKey, cached.StatusCode);
+        return true;
+    }
+
+    private async Task ExecuteAndCacheAsync(HttpContext ctx, string cacheKey, string key)
+    {
         var originalBody = ctx.Response.Body;
         using var buffer = new MemoryStream();
         ctx.Response.Body = buffer;
@@ -77,14 +113,22 @@ public sealed class IdempotencyMiddleware
         var responseBytes = buffer.ToArray();
         await originalBody.WriteAsync(responseBytes);
 
-        // Only cache successful responses (201 Created or 200 OK)
+        // Cache only successful responses — errors must not be replayed as successes
         var status = ctx.Response.StatusCode;
         if (status is >= 200 and < 300)
         {
-            _cache.Set(cacheKey, new CachedResponse(status, ctx.Response.ContentType ?? "application/json", responseBytes),
-                new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = CacheTtl, Size = responseBytes.Length + 256 });
+            _cache.Set(
+                cacheKey,
+                new CachedResponse(status, ctx.Response.ContentType ?? "application/json", responseBytes),
+                new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = CacheTtl,
+                    Size = responseBytes.Length + 256
+                });
 
-            _logger.LogDebug("Idempotency key {Key} cached (status {Status}, {Bytes} bytes)", key, status, responseBytes.Length);
+            _logger.LogDebug(
+                "Idempotency cached: key={Key}, status={Status}, bytes={Bytes}",
+                key, status, responseBytes.Length);
         }
     }
 

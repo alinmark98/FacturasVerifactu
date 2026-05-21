@@ -9,6 +9,7 @@ export interface AuthUser {
   tenantName: string
   roles: string[]
   emailConfirmed: boolean
+  mfaEnabled?: boolean
 }
 
 export const isSuperAdmin = (user: AuthUser | null): boolean =>

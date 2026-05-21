@@ -45,10 +45,23 @@ export interface UpdateCustomerRequest {
   provinceCode?: string
 }
 
+export interface PagedCustomers {
+  items:      CustomerSummary[]
+  total:      number
+  page:       number
+  pageSize:   number
+  totalPages: number
+}
+
 export const customersApi = {
   list: async (params: { issuerId: string; search?: string }) => {
     const { data } = await apiClient.get('/customers', { params })
     return data as CustomerSummary[]
+  },
+
+  listPaged: async (params: { issuerId: string; search?: string; page: number; pageSize: number }): Promise<PagedCustomers> => {
+    const { data } = await apiClient.get('/customers', { params })
+    return { ...data, totalPages: Math.ceil(data.total / data.pageSize) }
   },
 
   getById: async (id: string): Promise<CustomerSummary> => {
@@ -68,5 +81,9 @@ export const customersApi = {
 
   delete: async (id: string): Promise<void> => {
     await apiClient.delete(`/customers/${id}`)
+  },
+
+  anonymize: async (id: string): Promise<void> => {
+    await apiClient.post(`/customers/${id}/anonymize`)
   },
 }

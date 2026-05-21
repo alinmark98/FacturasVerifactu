@@ -1,5 +1,6 @@
 using Facturas.Application.DTOs;
 using Facturas.Application.Interfaces;
+using Facturas.Domain.Enums;
 using MediatR;
 
 namespace Facturas.Application.Queries.GetInvoiceById;
@@ -28,6 +29,12 @@ public sealed class GetInvoiceByIdQueryHandler : IRequestHandler<GetInvoiceByIdQ
                 l.TotalAmount))
             .ToList();
 
+        var rejectionError = invoice.Records
+            .Where(r => r.SubmissionState is SubmissionState.Rejected or SubmissionState.Error)
+            .OrderByDescending(r => r.AcknowledgedAt ?? r.CreatedAt)
+            .Select(r => r.AEATResponseJson)
+            .FirstOrDefault();
+
         return new InvoiceDto(
             invoice.Id, invoice.IssuerId, invoice.CustomerId,
             invoice.SeriesCode, invoice.InvoiceNumber,
@@ -42,6 +49,7 @@ public sealed class GetInvoiceByIdQueryHandler : IRequestHandler<GetInvoiceByIdQ
             invoice.Customer?.TaxId       ?? "",
             invoice.Customer?.Address     ?? "",
             invoice.Customer?.PostalCode  ?? "",
-            invoice.Customer?.City        ?? "");
+            invoice.Customer?.City        ?? "",
+            rejectionError);
     }
 }

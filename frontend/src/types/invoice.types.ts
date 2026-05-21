@@ -21,6 +21,7 @@ export interface InvoiceLineSummary {
   taxRate: number
   taxAmount: number
   totalAmount: number
+  withholdingRate?: number
 }
 
 export interface VeriFactuInfo {
@@ -73,6 +74,7 @@ export interface InvoiceDetail {
   customerAddress:    string
   customerPostalCode: string
   customerCity:       string
+  aeatRejectionError?: string | null  // Raw AEAT response JSON, present when status is Rejected/Error
 }
 
 // Matches backend PaginatedInvoicesDto
@@ -113,4 +115,12 @@ export interface LedgerEntry {
   submittedAt?: string
   aeatCsv?: string
   createdAt: string
+  aeatResponseJson?: string | null  // Full AEAT response — populated on Rejected/Error/Accepted
+}
+
+// CA-003: Cursor-based ledger page response — matches backend LedgerPageDto
+export interface LedgerPage {
+  items: LedgerEntry[]
+  nextCursor: number | null
+  hasMore: boolean
 }

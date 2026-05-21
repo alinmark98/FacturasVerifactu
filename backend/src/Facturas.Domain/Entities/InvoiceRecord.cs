@@ -1,5 +1,6 @@
 using Facturas.Domain.Enums;
 using Facturas.Domain.Exceptions;
+using Facturas.Domain.Services;
 
 namespace Facturas.Domain.Entities;
 
@@ -158,31 +159,25 @@ public sealed class InvoiceRecord : BaseEntity
         AEATResponseJson = errorJson;
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
-
     /// <summary>
-    /// LEG-002 FIX: CCom Art. 30 requires retention for 6 years from the close
-    /// of the accounting year (31-Dec) in which the invoice was issued.
+    /// CL-003: Allows a SuperAdmin to re-queue a Rejected or Error record for resubmission.
     ///
-    /// TZ FIX: converts to Spain local time before extracting the year so that a UTC
-    /// 2024-12-31 23:30 invoice (which is 2025-01-01 01:30 in Spain) uses fiscal year 2025.
+    /// The fiscal content (hash, ContentJson, SequenceNumber) is immutable and unchanged.
+    /// Only the AEAT submission lifecycle fields are reset. The previous AEAT response is
+    /// preserved in AEATResponseJson so the rejection reason remains visible for debugging.
+    /// The audit log (written by the command handler) records who reset it and why.
     /// </summary>
-    private static DateTimeOffset CalculateRetainUntil(DateTimeOffset issueDate)
+    public void ResetToPending()
     {
-        // Convert to Spain local time to get the correct fiscal year
-        int fiscalYear;
-        try
-        {
-            var spainZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Madrid");
-            var spainTime = TimeZoneInfo.ConvertTime(issueDate, spainZone);
-            fiscalYear = spainTime.Year;
-        }
-        catch
-        {
-            // Fallback: UTC+1 (CET, Spain winter time — conservative)
-            fiscalYear = issueDate.ToOffset(TimeSpan.FromHours(1)).Year;
-        }
-        // CCom Art. 30: 6 years from end of fiscal year (31-Dec)
-        return new DateTimeOffset(fiscalYear, 12, 31, 23, 59, 59, TimeSpan.Zero).AddYears(6);
+        if (SubmissionState is not (SubmissionState.Rejected or SubmissionState.Error))
+            throw new DomainException("RECORD_INVALID_STATE",
+                $"Cannot reset to Pending from state '{SubmissionState}'. " +
+                "Only Rejected or Error records can be re-queued.");
+
+        SubmissionState = SubmissionState.Pending;
     }
+
+    // Delegates to the shared FiscalCalendar domain service (CCom Art. 30: 6 years from fiscal year end).
+    private static DateTimeOffset CalculateRetainUntil(DateTimeOffset issueDate)
+        => FiscalCalendar.InvoiceRetainUntil(issueDate);
 }

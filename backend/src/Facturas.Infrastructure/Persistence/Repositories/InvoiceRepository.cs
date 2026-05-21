@@ -128,6 +128,17 @@ public sealed class InvoiceRepository : IInvoiceRepository
         return (issuedThisMonth, amountThisMonth, pending, accepted);
     }
 
+    public async Task<IReadOnlyList<Invoice>> GetByIdsWithCustomerAsync(
+        IEnumerable<Guid> ids, CancellationToken ct = default)
+    {
+        var list = ids.ToList();
+        if (list.Count == 0) return [];
+        return await _db.Invoices
+            .Include(i => i.Customer)
+            .Where(i => list.Contains(i.Id))
+            .ToListAsync(ct);
+    }
+
     public Task AddAsync(Invoice invoice, CancellationToken ct = default)
     {
         _db.Invoices.Add(invoice);

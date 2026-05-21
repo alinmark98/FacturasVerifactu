@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Trash2, Download, FilePlus, ArrowRight } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import { Input } from '../../components/ui/Input'
+import { validateEmail, validateTaxId, validatePostalCode } from '../../utils/validators'
 import { buildGuestQuotePdfBlob } from '../../utils/pdfExport'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -187,13 +188,21 @@ export default function QuickQuotePage() {
 
   const validate = (): boolean => {
     const errs: FieldErrors = {}
-    if (!form.issuerTaxId.trim())      errs.issuerTaxId      = 'Obligatorio'
+    if (!form.issuerTaxId.trim())
+      errs.issuerTaxId = 'Obligatorio'
+    else if (!validateTaxId(form.issuerTaxId.trim()))
+      errs.issuerTaxId = 'Formato de NIF/CIF/NIE no válido'
     if (!form.issuerName.trim())       errs.issuerName       = 'Obligatorio'
     if (!form.issuerAddress.trim())    errs.issuerAddress    = 'Obligatorio'
-    if (!form.issuerPostalCode.trim()) errs.issuerPostalCode = 'Obligatorio'
+    if (!form.issuerPostalCode.trim())
+      errs.issuerPostalCode = 'Obligatorio'
+    else if (!validatePostalCode(form.issuerPostalCode.trim()))
+      errs.issuerPostalCode = 'CP no válido (01000–52999)'
     if (!form.issuerCity.trim())       errs.issuerCity       = 'Obligatorio'
     if (!form.quoteReference.trim())   errs.quoteReference   = 'Obligatorio'
     if (!form.customerName.trim())     errs.customerName     = 'Obligatorio'
+    if (form.issuerEmail.trim() && !validateEmail(form.issuerEmail.trim()))
+      errs.issuerEmail = 'Email no válido'
     setFieldErrors(errs)
     return Object.keys(errs).length === 0
   }
@@ -256,13 +265,21 @@ export default function QuickQuotePage() {
 
   const validateStep1 = useCallback((): boolean => {
     const errs: FieldErrors = {}
-    if (!form.issuerTaxId.trim())      errs.issuerTaxId      = 'Obligatorio'
+    if (!form.issuerTaxId.trim())
+      errs.issuerTaxId = 'Obligatorio'
+    else if (!validateTaxId(form.issuerTaxId.trim()))
+      errs.issuerTaxId = 'Formato de NIF/CIF/NIE no válido'
     if (!form.issuerName.trim())       errs.issuerName       = 'Obligatorio'
     if (!form.issuerAddress.trim())    errs.issuerAddress    = 'Obligatorio'
-    if (!form.issuerPostalCode.trim()) errs.issuerPostalCode = 'Obligatorio'
+    if (!form.issuerPostalCode.trim())
+      errs.issuerPostalCode = 'Obligatorio'
+    else if (!validatePostalCode(form.issuerPostalCode.trim()))
+      errs.issuerPostalCode = 'CP no válido (01000–52999)'
     if (!form.issuerCity.trim())       errs.issuerCity       = 'Obligatorio'
     if (!form.quoteReference.trim())   errs.quoteReference   = 'Obligatorio'
     if (!form.issueDate)               errs.issueDate        = 'Obligatorio'
+    if (form.issuerEmail.trim() && !validateEmail(form.issuerEmail.trim()))
+      errs.issuerEmail = 'Email no válido'
     setFieldErrors(errs)
     return Object.keys(errs).length === 0
   }, [form])
@@ -317,7 +334,7 @@ export default function QuickQuotePage() {
       <div className="max-w-5xl mx-auto px-4 py-10">
         {/* Page title */}
         <div className="mb-8">
-          <h1 className="text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
+          <h1 className="text-2xl sm:text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
             {view === 'preview' ? form.quoteReference : 'Crea tu presupuesto'}
           </h1>
           <p className="text-[13px] text-on-surface-variant mt-2">
@@ -329,37 +346,38 @@ export default function QuickQuotePage() {
           </p>
         </div>
 
-        {/* Step indicator */}
-        {view !== 'preview' && (
-          <div className="flex items-center gap-3 mb-8">
-            <button
-              onClick={() => view === 'step2' && setView('step1')}
-              disabled={view === 'step1'}
-              className={`flex items-center gap-2 text-[13px] font-semibold transition-colors ${
-                view === 'step1' ? 'text-on-surface cursor-default' : 'text-on-surface-variant/60 hover:text-on-surface-variant'
-              }`}
-            >
-              <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold ${
-                view === 'step1' ? 'bg-primary text-white' : 'bg-surface-container-high text-on-surface-variant'
-              }`}>1</span>
-              Tus datos
-            </button>
-            <div className="flex-1 h-px bg-outline-variant/20" />
-            <span className={`flex items-center gap-2 text-[13px] font-semibold ${
-              view === 'step2' ? 'text-on-surface' : 'text-on-surface-variant/30'
-            }`}>
-              <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold ${
-                view === 'step2' ? 'bg-primary text-white' : 'bg-surface-container-high text-on-surface-variant/30'
-              }`}>2</span>
-              El presupuesto
-            </span>
-          </div>
-        )}
-
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
           {/* ── LEFT: steps or preview ── */}
           <div className="lg:col-span-2">
+
+            {/* Step indicator */}
+            {view !== 'preview' && (
+              <div className="flex items-center justify-center gap-3 mb-8">
+                <button
+                  onClick={() => view === 'step2' && setView('step1')}
+                  disabled={view === 'step1'}
+                  className={`flex items-center gap-2 text-[13px] font-semibold transition-colors ${
+                    view === 'step1' ? 'text-on-surface cursor-default' : 'text-on-surface-variant/60 hover:text-on-surface-variant'
+                  }`}
+                >
+                  <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold ${
+                    view === 'step1' ? 'bg-primary text-white' : 'bg-surface-container-high text-on-surface-variant'
+                  }`}>1</span>
+                  Tus datos
+                </button>
+                <div className="w-10 h-px bg-outline-variant/20 flex-shrink-0" />
+                <span className={`flex items-center gap-2 text-[13px] font-semibold ${
+                  view === 'step2' ? 'text-on-surface' : 'text-on-surface-variant/30'
+                }`}>
+                  <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold ${
+                    view === 'step2' ? 'bg-primary text-white' : 'bg-surface-container-high text-on-surface-variant/30'
+                  }`}>2</span>
+                  El presupuesto
+                </span>
+              </div>
+            )}
+
             <AnimatePresence mode="wait">
               {view === 'step1' ? (
                 <motion.div
@@ -634,7 +652,7 @@ export default function QuickQuotePage() {
           </div>
 
           {/* ── RIGHT: totals + actions ── */}
-          <div className="lg:col-span-1">
+          <div className="lg:col-span-1 lg:pt-14">
             <div className="sticky top-20 space-y-4">
               <Card>
                 <SectionHeader title="Resumen" />

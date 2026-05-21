@@ -129,10 +129,35 @@ public sealed class AEATService : IAEATService
 
                 var response = await client.PostAsync("", content, innerCt);
                 var body     = await response.Content.ReadAsStringAsync(innerCt);
+                var httpCode = (int)response.StatusCode;
 
                 _logger.LogDebug(
                     "AEAT {Operation} response for record {RecordId}: HTTP {Status}",
-                    operation, recordId, (int)response.StatusCode);
+                    operation, recordId, httpCode);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    var httpError = httpCode switch
+                    {
+                        403 => "Error 403 — La AEAT rechazó la conexión por falta de certificado electrónico (mTLS). " +
+                               "Configura el certificado FNMT del emisor en Ajustes → Perfil fiscal para poder enviar facturas.",
+                        401 => "Error 401 — Sin autorización en el endpoint AEAT. Verifica el certificado configurado.",
+                        404 => "Error 404 — Endpoint AEAT no encontrado. Verifica la URL en la configuración del servidor.",
+                        500 or 502 or 503 or 504
+                             => $"Error {httpCode} — El servicio AEAT no está disponible temporalmente. Inténtalo más tarde.",
+                        _    => $"HTTP {httpCode} — Error inesperado del endpoint AEAT."
+                    };
+
+                    _logger.LogWarning(
+                        "AEAT returned HTTP {Status} for record {RecordId} ({Operation}): {Error}",
+                        httpCode, recordId, operation, httpError);
+
+                    return Fail(httpError, JsonSerializer.Serialize(new
+                    {
+                        HttpStatus = httpCode,
+                        Error      = httpError,
+                    }));
+                }
 
                 return ParseSoapResponse(body);
             }, ct);

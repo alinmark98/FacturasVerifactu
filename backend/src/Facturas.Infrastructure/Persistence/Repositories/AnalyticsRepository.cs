@@ -186,20 +186,26 @@ public sealed class AnalyticsRepository : IAnalyticsRepository
             .ToListAsync(ct);
 
         // Query 2: avg days from issue to AEAT acknowledgement.
-        // Uses navigation property so EF Core emits a single JOIN with the partial index.
+        // SelectMany over a filtered navigation property and TotalDays on DateTimeOffset
+        // subtraction are not translatable by EF Core/Npgsql — use an explicit Join to
+        // InvoiceRecords and compute TotalDays client-side after ToListAsync.
         await using var ctx2 = await _dbFactory.CreateDbContextAsync(ct);
         var avgDaysTask = ctx2.Invoices
             .Where(i => i.IssuerId == issuerId && i.IssueDate >= dateFrom && i.IssueDate <= dateTo)
-            .SelectMany(
-                i => i.Records.Where(r => r.AcknowledgedAt.HasValue),
-                (i, r) => (double)(r.AcknowledgedAt!.Value - i.IssueDate).TotalDays)
-            .DefaultIfEmpty(0.0)
-            .AverageAsync(ct);
+            .Join(
+                ctx2.InvoiceRecords.Where(r => r.AcknowledgedAt.HasValue),
+                i => i.Id,
+                r => r.InvoiceId,
+                (i, r) => new { i.IssueDate, AcknowledgedAt = r.AcknowledgedAt!.Value })
+            .ToListAsync(ct);
 
         await Task.WhenAll(statusTask, avgDaysTask);
 
-        var byStatus = statusTask.Result;
-        var avgDays  = avgDaysTask.Result;
+        var byStatus    = statusTask.Result;
+        var avgDaysRows = avgDaysTask.Result;
+        var avgDays     = avgDaysRows.Count == 0
+            ? 0.0
+            : avgDaysRows.Average(x => (x.AcknowledgedAt - x.IssueDate).TotalDays);
 
         InvoiceStatusCountDto For(InvoiceStatus s)
         {
@@ -307,21 +313,30 @@ public sealed class AnalyticsRepository : IAnalyticsRepository
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    private static Task<List<MonthlyRow>> QueryMonthlyRevenue(
+    private static async Task<List<MonthlyRow>> QueryMonthlyRevenue(
         FacturasDbContext ctx, Guid issuerId,
-        DateTimeOffset from, DateTimeOffset to, CancellationToken ct) =>
-        RevenueBase(ctx, issuerId)
+        DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+    {
+        // EF Core cannot translate positional record constructors inside GroupBy+Select to SQL.
+        // Project into an anonymous type (fully translatable), then map client-side.
+        var raw = await RevenueBase(ctx, issuerId)
             .Where(i => i.IssueDate >= from && i.IssueDate < to)
             .GroupBy(i => new { i.IssueDate.Year, i.IssueDate.Month })
-            .Select(g => new MonthlyRow(
-                g.Key.Year, g.Key.Month,
-                g.Sum(i => i.TotalTaxableBase),
-                g.Sum(i => i.TotalTaxAmount),
-                g.Sum(i => i.TotalWithholdingAmount),
-                g.Sum(i => i.TotalAmount),
-                g.Count()))
+            .Select(g => new
+            {
+                g.Key.Year,
+                g.Key.Month,
+                Revenue = g.Sum(i => i.TotalTaxableBase),
+                Vat     = g.Sum(i => i.TotalTaxAmount),
+                Irpf    = g.Sum(i => i.TotalWithholdingAmount),
+                Total   = g.Sum(i => i.TotalAmount),
+                Count   = g.Count(),
+            })
             .OrderBy(x => x.Year).ThenBy(x => x.Month)
             .ToListAsync(ct);
+
+        return raw.Select(x => new MonthlyRow(x.Year, x.Month, x.Revenue, x.Vat, x.Irpf, x.Total, x.Count)).ToList();
+    }
 
     private static async Task<YearTotal> QueryYearTotals(
         FacturasDbContext ctx, Guid issuerId,

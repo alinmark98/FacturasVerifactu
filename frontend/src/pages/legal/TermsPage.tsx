@@ -81,16 +81,59 @@ export default function TermsPage() {
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-base font-semibold text-on-surface">8. Resolución y baja del servicio</h2>
+            <h2 className="text-base font-semibold text-on-surface">8. Planes, precios y facturación</h2>
             <p className="text-sm text-on-surface-variant leading-relaxed">
-              El usuario puede solicitar la baja en cualquier momento desde la configuración de su cuenta. Conforme al CCom Art. 30
-              y la LGT Art. 66, los registros fiscales se conservarán durante 6 años desde su emisión aun tras la baja, disponibles
-              para exportación (RGPD Art. 20 — portabilidad de datos).
+              El Servicio se ofrece en modalidad de suscripción mensual bajo los planes <strong>Starter (€9/mes)</strong>,{' '}
+              <strong>Growth (€19/mes)</strong> y <strong>Compliance (€39/mes)</strong>, todos ellos con IVA (21%) no incluido
+              en el precio base para clientes con NIF español. Las empresas de la UE con NIF intracomunitario válido quedan
+              exentas de IVA por aplicación de la regla de inversión del sujeto pasivo (Directiva 2006/112/CE Art. 196).
+            </p>
+            <p className="text-sm text-on-surface-variant leading-relaxed">
+              El cobro se realiza mensualmente de forma anticipada mediante la pasarela de pago Stripe. El usuario recibirá
+              un recibo electrónico por cada cargo en la dirección de correo electrónico registrada. Los precios podrán
+              actualizarse con un preaviso mínimo de 30 días por correo electrónico.
             </p>
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-base font-semibold text-on-surface">9. Ley aplicable y jurisdicción</h2>
+            <h2 className="text-base font-semibold text-on-surface">9. Cambio de plan y renovación</h2>
+            <p className="text-sm text-on-surface-variant leading-relaxed">
+              El <strong>upgrade</strong> (cambio a un plan superior) es efectivo de forma inmediata tras el pago; el importe
+              se prorratea por los días restantes del ciclo en curso. El <strong>downgrade</strong> (cambio a un plan inferior)
+              o la cancelación de la suscripción surten efecto al inicio del siguiente ciclo de facturación, manteniéndose el
+              acceso al plan actual hasta dicha fecha. La suscripción se renueva automáticamente cada mes en la fecha de
+              contratación original, salvo que el usuario la cancele con anterioridad.
+            </p>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-on-surface">10. Política de reembolsos y derecho de desistimiento</h2>
+            <p className="text-sm text-on-surface-variant leading-relaxed">
+              Conforme al artículo 72 de la Ley 3/2014 y el artículo 103.a) del Real Decreto Legislativo 1/2007 (TRLGDCU),
+              el usuario dispone de un plazo de <strong>14 días naturales</strong> desde la contratación para ejercer el
+              derecho de desistimiento, sin necesidad de justificación y sin coste alguno, siempre que no haya emitido
+              facturas con número oficial durante dicho periodo.
+            </p>
+            <p className="text-sm text-on-surface-variant leading-relaxed">
+              Transcurrido dicho plazo, o cuando el usuario haya hecho uso efectivo del servicio de facturación oficial,
+              no procederá devolución por el periodo ya facturado. Para ejercer el derecho de desistimiento, el usuario
+              deberá comunicarlo a <strong>soporte@facturas.app</strong> dentro del plazo indicado.
+            </p>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-on-surface">11. Resolución y baja del servicio</h2>
+            <p className="text-sm text-on-surface-variant leading-relaxed">
+              El usuario puede cancelar su suscripción en cualquier momento desde la configuración de su cuenta o
+              contactando con soporte. La cancelación impide la renovación automática pero no interrumpe el acceso
+              hasta el final del periodo pagado. Conforme al CCom Art. 30 y la LGT Art. 66, los registros fiscales
+              se conservarán durante 6 años desde su emisión aun tras la baja, disponibles para exportación
+              (RGPD Art. 20 — portabilidad de datos).
+            </p>
+          </section>
+
+          <section className="space-y-3">
+            <h2 className="text-base font-semibold text-on-surface">12. Ley aplicable y jurisdicción</h2>
             <p className="text-sm text-on-surface-variant leading-relaxed">
               Los presentes Términos se rigen por la legislación española. Para cualquier controversia, las partes se someten
               a los Juzgados y Tribunales de Madrid, con renuncia expresa a cualquier otro fuero.
@@ -98,7 +141,7 @@ export default function TermsPage() {
           </section>
 
           <section className="space-y-3">
-            <h2 className="text-base font-semibold text-on-surface">10. Modificaciones</h2>
+            <h2 className="text-base font-semibold text-on-surface">13. Modificaciones</h2>
             <p className="text-sm text-on-surface-variant leading-relaxed">
               El proveedor podrá modificar los presentes Términos notificando al usuario con al menos 30 días de antelación
               por correo electrónico. El uso continuado del Servicio tras dicho plazo implicará la aceptación de las nuevas condiciones.

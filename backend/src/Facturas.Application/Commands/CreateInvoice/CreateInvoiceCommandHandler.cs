@@ -48,6 +48,14 @@ public sealed class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceC
 
         var seriesCode = dto.SeriesCode.Trim().ToUpperInvariant();
 
+        // VAL: "__VFT__" is reserved as the internal VeriFactu sequence counter in
+        // InvoiceSeriesRepository. A user invoice using this series code would corrupt
+        // the global VeriFactu sequence, breaking the hash chain for the entire issuer.
+        if (seriesCode == "__VFT__")
+            throw new DomainException("INVOICE_SERIES_RESERVED",
+                "La serie \"__VFT__\" está reservada para uso interno del sistema VeriFactu " +
+                "y no puede utilizarse en facturas. Elige un código de serie diferente.");
+
         // LEG-003: RD 1619/2012 Art. 15 — rectificativa date must not precede the original.
         var isRectifying = dto.InvoiceType is Domain.Enums.InvoiceType.R1 or Domain.Enums.InvoiceType.R2
             or Domain.Enums.InvoiceType.R3 or Domain.Enums.InvoiceType.R4 or Domain.Enums.InvoiceType.R5;
@@ -146,6 +154,7 @@ public sealed class CreateInvoiceCommandHandler : IRequestHandler<CreateInvoiceC
             invoice.Notes, invoice.RectifiedInvoiceId, invoice.RectificationReason,
             invoice.CreatedAt, lineDtos,
             customer.Name,        customer.TaxId,
-            customer.Address,     customer.PostalCode,   customer.City);
+            customer.Address,     customer.PostalCode,   customer.City,
+            AeatRejectionError: null);
     }
 }

@@ -12,35 +12,27 @@ public sealed class GdprExportRepository : IGdprExportRepository
 
     public async Task<GdprExportDto> BuildExportAsync(Guid issuerId, CancellationToken ct = default)
     {
-        // All queries run in parallel — no cross-entity dependencies.
-        var issuerTask   = _db.Issuers.AsNoTracking().FirstOrDefaultAsync(i => i.Id == issuerId, ct);
-        var usersTask    = _db.TenantUsers.AsNoTracking().Where(u => u.IssuerId == issuerId).ToListAsync(ct);
-        var customersTask = _db.Customers.AsNoTracking().Where(c => c.IssuerId == issuerId).ToListAsync(ct);
-        var productsTask  = _db.Products.AsNoTracking().Where(p => p.IssuerId == issuerId).ToListAsync(ct);
-        var invoicesTask  = _db.Invoices.AsNoTracking()
+        // Queries run sequentially on the shared DbContext — EF Core does not support
+        // concurrent async operations on the same instance (no thread-safety).
+        // Sequential is fine here: this is a rare, user-triggered export.
+        var issuer    = await _db.Issuers.AsNoTracking().FirstOrDefaultAsync(i => i.Id == issuerId, ct);
+        var users     = await _db.TenantUsers.AsNoTracking().Where(u => u.IssuerId == issuerId).ToListAsync(ct);
+        var customers = await _db.Customers.AsNoTracking().Where(c => c.IssuerId == issuerId).ToListAsync(ct);
+        var products  = await _db.Products.AsNoTracking().Where(p => p.IssuerId == issuerId).ToListAsync(ct);
+        var invoices  = await _db.Invoices.AsNoTracking()
             .Include(i => i.Lines)
             .Where(i => i.IssuerId == issuerId)
             .OrderBy(i => i.IssueDate)
             .ToListAsync(ct);
-        var quotesTask   = _db.Quotes.AsNoTracking()
+        var quotes    = await _db.Quotes.AsNoTracking()
             .Include(q => q.Lines)
             .Where(q => q.IssuerId == issuerId)
             .OrderBy(q => q.IssueDate)
             .ToListAsync(ct);
-        var ledgerTask   = _db.InvoiceRecords.AsNoTracking()
+        var ledger    = await _db.InvoiceRecords.AsNoTracking()
             .Where(r => r.IssuerId == issuerId)
             .OrderBy(r => r.SequenceNumber)
             .ToListAsync(ct);
-
-        await Task.WhenAll(issuerTask, usersTask, customersTask, productsTask, invoicesTask, quotesTask, ledgerTask);
-
-        var issuer    = issuerTask.Result!;
-        var users     = usersTask.Result;
-        var customers = customersTask.Result;
-        var products  = productsTask.Result;
-        var invoices  = invoicesTask.Result;
-        var quotes    = quotesTask.Result;
-        var ledger    = ledgerTask.Result;
 
         return new GdprExportDto(
             ExportedAt:     DateTimeOffset.UtcNow,

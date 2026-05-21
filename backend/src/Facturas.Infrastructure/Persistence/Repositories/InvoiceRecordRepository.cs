@@ -56,14 +56,19 @@ public sealed class InvoiceRecordRepository : IInvoiceRecordRepository
     {
         // Raw SQL needed: EF Core does not expose FOR UPDATE SKIP LOCKED via LINQ.
         // The result is still tracked by the DbContext (FromSqlRaw returns tracked entities).
-        // VERIFACTU-002: only submit records for issuers with verifactu_mandatory = true.
-        // This JOIN filters out issuers not yet subject to mandatory submission
-        // (Orden HAC/1177/2024 transitional calendar).
+        //
+        // CL-002 FIX: Filter by compliance_mode = 2 (VeriFactu) instead of the legacy
+        // verifactu_mandatory column. The old column is no longer updated when
+        // SetComplianceMode() is called, so it becomes stale over time.
+        // compliance_mode values: 0=None, 1=LocalChain, 2=VeriFactu (Issuer.cs enum).
+        //
+        // Orden HAC/1177/2024 transitional calendar: issuers not yet under mandatory
+        // submission should have compliance_mode != 2, so this filter is correct.
         const string sql = """
             SELECT ir.* FROM invoice_records ir
             JOIN issuers i ON i.id = ir.issuer_id
             WHERE ir.submission_state = 'Pending'
-              AND i.verifactu_mandatory = true
+              AND i.compliance_mode = 2
             ORDER BY ir.sequence_number
             LIMIT 100
             FOR UPDATE OF ir SKIP LOCKED
@@ -72,6 +77,16 @@ public sealed class InvoiceRecordRepository : IInvoiceRecordRepository
         return await _db.InvoiceRecords
             .FromSqlRaw(sql)
             .AsTracking()
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<InvoiceRecord>> GetByIssuerAfterSequenceAsync(
+        Guid issuerId, long afterSequence, int pageSize, CancellationToken ct = default)
+    {
+        return await _db.InvoiceRecords
+            .Where(r => r.IssuerId == issuerId && r.SequenceNumber > afterSequence)
+            .OrderBy(r => r.SequenceNumber)
+            .Take(pageSize)
             .ToListAsync(ct);
     }
 

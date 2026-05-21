@@ -1,5 +1,6 @@
 using Facturas.Domain.Enums;
 using Facturas.Domain.Exceptions;
+using Facturas.Domain.Services;
 
 namespace Facturas.Domain.Entities;
 
@@ -262,7 +263,7 @@ public sealed class Invoice : BaseEntity
 
     public void MarkAsSubmitted()
     {
-        if (Status != InvoiceStatus.Issued)
+        if (Status != InvoiceStatus.Issued && Status != InvoiceStatus.Rejected)
             throw new DomainException("INVOICE_INVALID_TRANSITION",
                 $"Cannot submit an invoice in status '{Status}'.");
         Status = InvoiceStatus.Submitted;
@@ -286,9 +287,14 @@ public sealed class Invoice : BaseEntity
 
     public void Cancel()
     {
-        if (Status is InvoiceStatus.Cancelled or InvoiceStatus.Rectified)
+        // Voided invoices were never assigned a number and never entered the fiscal chain.
+        // Attempting to cancel them would create an Anulacion record with a null InvoiceNumber,
+        // which would corrupt the VeriFactu hash chain and be rejected by AEAT.
+        // Use the /discard (VoidInvoice) endpoint for pre-fiscal documents instead.
+        if (Status is InvoiceStatus.Cancelled or InvoiceStatus.Rectified or InvoiceStatus.Voided)
             throw new DomainException("INVOICE_INVALID_TRANSITION",
-                $"Invoice is already in terminal state '{Status}'.");
+                $"Invoice is already in terminal state '{Status}'. " +
+                "Voided documents have no fiscal standing and cannot be cancelled.");
         Status = InvoiceStatus.Cancelled;
     }
 
@@ -331,30 +337,7 @@ public sealed class Invoice : BaseEntity
         TotalAmount           = _lines.Sum(l => l.TotalAmount);
     }
 
-    /// <summary>
-    /// LEG-002: Calculates the fiscal retention date from the end of the fiscal year.
-    /// CCom Art. 30 requires 6 years from the close of the accounting year (31-Dec).
-    /// LGT Art. 66 requires 4 years from the end of the tax period — satisfied by the above.
-    ///
-    /// TZ FIX: converts to Spain local time before extracting the year so that a UTC
-    /// 2024-12-31 23:30 invoice (which is 2025-01-01 01:30 in Spain) uses fiscal year 2025.
-    /// </summary>
+    // Delegates to the shared FiscalCalendar domain service (CCom Art. 30: 6 years from fiscal year end).
     private static DateTimeOffset CalculateRetainUntil(DateTimeOffset issueDate)
-    {
-        // Convert to Spain local time to get the correct fiscal year
-        int fiscalYear;
-        try
-        {
-            var spainZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Madrid");
-            var spainTime = TimeZoneInfo.ConvertTime(issueDate, spainZone);
-            fiscalYear = spainTime.Year;
-        }
-        catch
-        {
-            // Fallback: UTC+1 (CET, Spain winter time — conservative)
-            fiscalYear = issueDate.ToOffset(TimeSpan.FromHours(1)).Year;
-        }
-        // CCom Art. 30: 6 years from end of fiscal year (31-Dec)
-        return new DateTimeOffset(fiscalYear, 12, 31, 23, 59, 59, TimeSpan.Zero).AddYears(6);
-    }
+        => FiscalCalendar.InvoiceRetainUntil(issueDate);
 }

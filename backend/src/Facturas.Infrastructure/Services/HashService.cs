@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Facturas.Application.Interfaces;
 using Facturas.Domain.Entities;
+using Facturas.Domain.Services;
 
 namespace Facturas.Infrastructure.Services;
 
@@ -41,22 +42,26 @@ public sealed class HashService : IHashService
         var cuotaTotal  = FormatDecimal(totalTaxAmount);
         var importeTotal = FormatDecimal(totalAmount);
 
-        // Timestamp uses Spain's timezone offset (CET/CEST).
-        // The spec requires the local time with timezone suffix.
-        var spainTime  = ConvertToSpainTime(generationTimestamp);
+        // CL-005 FIX: FechaExpedicionFactura must be the invoice date in Spain local time.
+        // Using issueDate.ToString() with its embedded offset (UTC) could produce the wrong
+        // date for invoices near midnight UTC that fall on a different calendar day in Spain.
+        var spainIssueDate = FiscalCalendar.ToSpainTime(issueDate);
+
+        // Timestamp uses Spain's timezone offset (CET/CEST) per Annex I.
+        var spainTime    = FiscalCalendar.ToSpainTime(generationTimestamp);
         var timestampStr = spainTime.ToString(TimestampFormat);
-        var offsetStr  = FormatOffset(spainTime.Offset);
+        var offsetStr    = FormatOffset(spainTime.Offset);
 
         // RD 1007/2023 Anexo I §2.2 — formato obligatorio KEY=VALUE&KEY=VALUE&...
         var content = string.Concat(
-            "IDEmisorFactura=",           issuerTaxId,                    "&",
-            "NumSerieFactura=",           invoiceNumber,                  "&",
-            "FechaExpedicionFactura=",    issueDate.ToString(DateFormat), "&",
-            "TipoFactura=",               invoiceType,                    "&",
-            "CuotaTotal=",                cuotaTotal,                     "&",
-            "ImporteTotal=",              importeTotal,                   "&",
-            "Huella=",                    previousHash,                   "&",
-            "FechaHoraHusoHorarioFirma=", timestampStr,                   offsetStr);
+            "IDEmisorFactura=",           issuerTaxId,                           "&",
+            "NumSerieFactura=",           invoiceNumber,                         "&",
+            "FechaExpedicionFactura=",    spainIssueDate.ToString(DateFormat),   "&",
+            "TipoFactura=",               invoiceType,                           "&",
+            "CuotaTotal=",                cuotaTotal,                            "&",
+            "ImporteTotal=",              importeTotal,                          "&",
+            "Huella=",                    previousHash,                          "&",
+            "FechaHoraHusoHorarioFirma=", timestampStr,                          offsetStr);
 
         return ComputeSha256(content);
     }
@@ -153,20 +158,6 @@ public sealed class HashService : IHashService
 
     private static string FormatDecimal(decimal value)
         => value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
-
-    private static DateTimeOffset ConvertToSpainTime(DateTimeOffset utc)
-    {
-        try
-        {
-            var spainZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Madrid");
-            return TimeZoneInfo.ConvertTime(utc, spainZone);
-        }
-        catch
-        {
-            // Fallback: use UTC+1 (CET) if timezone data unavailable
-            return utc.ToOffset(TimeSpan.FromHours(1));
-        }
-    }
 
     private static string FormatOffset(TimeSpan offset)
     {

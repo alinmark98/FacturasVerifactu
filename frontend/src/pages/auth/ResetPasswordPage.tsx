@@ -5,13 +5,10 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Icon } from '../../components/ui/Icon'
 import { authApi } from '../../api/auth'
+import { passwordSchema } from '../../utils/validators'
 
 const schema = z.object({
-  newPassword: z
-    .string()
-    .min(8, 'Mínimo 8 caracteres')
-    .regex(/[A-Z]/, 'Debe incluir al menos una mayúscula')
-    .regex(/[0-9]/, 'Debe incluir al menos un número'),
+  newPassword: passwordSchema,
   confirmPassword: z.string(),
 }).refine((d) => d.newPassword === d.confirmPassword, {
   message: 'Las contraseñas no coinciden',

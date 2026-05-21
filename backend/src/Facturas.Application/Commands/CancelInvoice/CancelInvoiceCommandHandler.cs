@@ -41,16 +41,24 @@ public sealed class CancelInvoiceCommandHandler : IRequestHandler<CancelInvoiceC
             ?? throw new DomainException("INVOICE_NOT_FOUND",
                 $"Invoice '{command.InvoiceId}' not found.");
 
+        // CA-001: Defense-in-depth tenant check (same pattern as IssueInvoiceCommandHandler).
+        if (command.IssuerId != default && invoice.IssuerId != command.IssuerId)
+            throw new DomainException("INVOICE_TENANT_MISMATCH",
+                "Invoice does not belong to the requesting tenant.");
+
         var issuer = await _issuers.GetByIdAsync(invoice.IssuerId, ct)
             ?? throw new DomainException("ISSUER_NOT_FOUND", "Issuer not found.");
 
-        var wasDraft = invoice.Status == InvoiceStatus.Draft;
+        // Draft and Proforma invoices were never assigned a number and never entered the
+        // VeriFactu chain. Cancelling them is a local discard only — no Anulacion record.
+        // Voided invoices are already in a terminal state and cannot be cancelled (the
+        // domain Cancel() method will throw for them, so this check never matches Voided).
+        var isPreFiscal = invoice.Status is InvoiceStatus.Draft or InvoiceStatus.Proforma;
 
-        // Domain enforces valid transition (cannot cancel already-Cancelled)
+        // Domain enforces valid transition (throws for Cancelled, Rectified, Voided)
         invoice.Cancel();
 
-        // Draft invoices were never registered in VeriFactu — no Anulacion record needed.
-        if (wasDraft)
+        if (isPreFiscal)
         {
             var auditOnly = AuditLog.Create(
                 "Invoice", invoice.Id, "INVOICE_DISCARDED",

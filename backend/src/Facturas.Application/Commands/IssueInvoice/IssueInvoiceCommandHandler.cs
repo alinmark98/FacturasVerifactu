@@ -69,6 +69,13 @@ public sealed class IssueInvoiceCommandHandler
             ?? throw new DomainException("INVOICE_NOT_FOUND",
                 $"Invoice '{command.InvoiceId}' not found.");
 
+        // CA-001: Defense-in-depth tenant check. The controller performs an IDOR guard,
+        // but handlers must be safe even when invoked outside the HTTP pipeline (tests, workers).
+        // IssuerId == default(Guid) means the caller did not provide one (legacy path) — skip.
+        if (command.IssuerId != default && invoice.IssuerId != command.IssuerId)
+            throw new DomainException("INVOICE_TENANT_MISMATCH",
+                "Invoice does not belong to the requesting tenant.");
+
         var issuer = await _issuers.GetByIdAsync(invoice.IssuerId, ct)
             ?? throw new DomainException("ISSUER_NOT_FOUND",
                 $"Issuer '{invoice.IssuerId}' not found.");

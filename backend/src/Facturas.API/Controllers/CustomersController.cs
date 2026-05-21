@@ -74,14 +74,26 @@ public sealed class CustomersController : ControllerBase
     }
 
     [HttpGet]
-    [SwaggerOperation(Summary = "List customers for the authenticated tenant (optional search)")]
+    [SwaggerOperation(Summary = "List customers for the authenticated tenant (optional search + optional pagination)")]
     [ProducesResponseType(typeof(IReadOnlyList<CustomerResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> List(
-        [FromQuery] string? search = null,
-        CancellationToken   ct     = default)
+        [FromQuery] string? search   = null,
+        [FromQuery] int?    page     = null,
+        [FromQuery] int?    pageSize = null,
+        CancellationToken   ct       = default)
     {
         if (!TryGetTenantId(out var tenantId)) return Unauthorized();
+
+        if (page.HasValue && pageSize.HasValue)
+        {
+            var p  = Math.Max(1, page.Value);
+            var ps = Math.Clamp(pageSize.Value, 1, 200);
+            var (items, total) = await _customers.GetPagedAsync(tenantId, search, p, ps, ct);
+            var totalPages = (int)Math.Ceiling(total / (double)ps);
+            return Ok(new PagedResult<CustomerResponseDto>(
+                items.Select(MapToDto).ToList(), total, p, ps));
+        }
 
         var list = await _customers.GetByIssuerAsync(tenantId, search, ct);
         return Ok(list.Select(MapToDto));

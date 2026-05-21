@@ -23,28 +23,33 @@ import {
   Check,
   X,
   Mail,
+  ChevronRight,
+  ChevronLeft,
+  Smartphone,
 } from 'lucide-react'
 import TeamTab from './TeamTab'
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { useAuthStore } from '../../store/authStore'
+import { authApi } from '../../api/auth'
 import { apiClient } from '../../api/client'
 import { issuerApi } from '../../api/quotes'
 import { compressLogo } from '../../utils/compressLogo'
 import { getLogoFromCache } from '../../utils/logoCache'
+import { optionalPostalCodeSchema, optionalPhoneSchema, ibanSchema } from '../../utils/validators'
 
 // ── Schemas ───────────────────────────────────────────────────────────────────
 
 const issuerSchema = z.object({
-  name:         z.string().min(1, 'Obligatorio'),
+  name:         z.string().min(1, 'Obligatorio').max(200, 'Máximo 200 caracteres'),
   email:        z.string().email('Email no válido'),
   address:      z.string().optional(),
   city:         z.string().optional(),
-  postalCode:   z.string().optional(),
+  postalCode:   optionalPostalCodeSchema,
   provinceCode: z.string().optional(),
   tradeName:    z.string().optional(),
-  phone:        z.string().optional(),
-  iban:         z.string().optional(),
+  phone:        optionalPhoneSchema,
+  iban:         ibanSchema,
 })
 
 const certUploadSchema = z.object({
@@ -164,7 +169,8 @@ export default function TenantSettingsPage() {
     return 'empresa'
   }
 
-  const [activeTab, setActiveTab] = useState<Tab>(initialTab)
+  const [activeTab, setActiveTab]           = useState<Tab>(initialTab)
+  const [mobileSection, setMobileSection]   = useState<Tab | null>(null)
   const [certMode, setCertMode]             = useState<'upload' | 'thumbprint'>('upload')
   const [selectedFile, setSelectedFile]     = useState<File | null>(null)
   const [justSaved, setJustSaved]           = useState(false)
@@ -354,7 +360,7 @@ export default function TenantSettingsPage() {
     <div className="max-w-2xl">
       {/* Header */}
       <div className="mb-6">
-        <h1 className="text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
+        <h1 className="text-2xl sm:text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
           Ajustes
         </h1>
         {issuer && (
@@ -366,24 +372,65 @@ export default function TenantSettingsPage() {
         )}
       </div>
 
-      {/* Tab bar */}
-      <div className="flex gap-1 p-1 bg-surface-container rounded-2xl mb-6">
-        {TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setActiveTab(id)}
-            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-[13px] font-semibold transition-all ${
-              activeTab === id
-                ? 'bg-surface text-on-surface shadow-sm'
-                : 'text-on-surface-variant hover:text-on-surface hover:bg-surface/50'
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-            {label}
-          </button>
-        ))}
+      {/* Mobile: settings menu list or back button */}
+      <div className="md:hidden mb-6">
+        {mobileSection === null ? (
+          <div className="space-y-2">
+            {TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => { setMobileSection(id); setActiveTab(id) }}
+                className="w-full flex items-center gap-4 px-5 py-4 bg-surface-container-lowest rounded-2xl border border-outline-variant/10 active:bg-surface-container transition-colors"
+              >
+                <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
+                  <Icon className="h-5 w-5 text-primary" />
+                </div>
+                <span className="flex-1 text-left text-[15px] font-medium text-on-surface">{label}</span>
+                <ChevronRight className="h-5 w-5 text-on-surface-variant/40 flex-shrink-0" />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="mb-5">
+            <button
+              type="button"
+              onClick={() => setMobileSection(null)}
+              className="flex items-center gap-1.5 mb-4 text-primary text-[14px] font-medium"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Ajustes
+            </button>
+            <h2 className="text-[22px] font-semibold text-on-surface">
+              {TABS.find((t) => t.id === mobileSection)?.label}
+            </h2>
+          </div>
+        )}
       </div>
+
+      {/* Desktop: tab bar */}
+      <div className="hidden md:block mb-6">
+        <div className="flex gap-1 p-1 bg-surface-container rounded-2xl">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-semibold transition-all ${
+                activeTab === id
+                  ? 'bg-surface text-on-surface shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface hover:bg-surface/50'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Tab content — hidden on mobile until a section is selected */}
+      <div className={mobileSection === null ? 'hidden md:block' : ''}>
 
       {/* ── Tab: Empresa ─────────────────────────────────────────────────────── */}
       {activeTab === 'empresa' && (
@@ -395,7 +442,7 @@ export default function TenantSettingsPage() {
                 Datos de la empresa
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 label="Razón social"
                 required
@@ -408,7 +455,7 @@ export default function TenantSettingsPage() {
                 {...register('tradeName')}
               />
             </div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 label="Email de contacto"
                 type="email"
@@ -734,6 +781,9 @@ export default function TenantSettingsPage() {
             </div>
           </div>
 
+          {/* MFA / TOTP */}
+          <MfaCard />
+
           {/* GDPR Art. 20 — Data portability */}
           <GdprExportCard />
         </div>
@@ -744,37 +794,62 @@ export default function TenantSettingsPage() {
 
       {/* ── Tab: Plan ─────────────────────────────────────────────────────────── */}
       {activeTab === 'plan' && <PlanTab issuer={issuer ?? null} />}
+
+      </div>{/* end content wrapper */}
     </div>
   )
 }
 
 // ── Plan Tab ──────────────────────────────────────────────────────────────────
 
-const PLAN_META: Record<SubscriptionPlan, { label: string; color: string; ring: string; description: string }> = {
-  Free:       { label: 'Free',       color: 'bg-gray-100 text-gray-600',        ring: 'ring-gray-200',   description: 'Generación de documentos sin cuenta. Borradores temporales.' },
-  Starter:    { label: 'Starter',    color: 'bg-blue-100 text-blue-700',         ring: 'ring-blue-200',   description: 'Espacio de trabajo persistente con clientes, productos y series.' },
-  Growth:     { label: 'Growth',     color: 'bg-violet-100 text-violet-700',     ring: 'ring-violet-200', description: 'Todo Starter más analytics, equipo y cadena de hash local.' },
-  Compliance: { label: 'Compliance', color: 'bg-emerald-100 text-emerald-700',   ring: 'ring-emerald-200',description: 'Cumplimiento VeriFactu completo: AEAT, QR y registros fiscales.' },
+// 🔧 PLACEHOLDER: Replace with real Stripe Payment Link URLs from your Stripe Dashboard
+//    Dashboard → Products → Payment Links → Create link (monthly subscription)
+const STRIPE_LINKS: Partial<Record<SubscriptionPlan, string>> = {
+  Starter:    'https://buy.stripe.com/PLACEHOLDER_STARTER',
+  Growth:     'https://buy.stripe.com/PLACEHOLDER_GROWTH',
+  Compliance: 'https://buy.stripe.com/PLACEHOLDER_COMPLIANCE',
+}
+
+const PLAN_META: Record<SubscriptionPlan, {
+  label:       string
+  price:       string
+  period:      string
+  color:       string
+  ring:        string
+  description: string
+  features:    string[]
+}> = {
+  Free: {
+    label: 'Free', price: '€0', period: 'siempre',
+    color: 'bg-gray-100 text-gray-600', ring: 'ring-gray-200',
+    description: 'Genera facturas y presupuestos sin cuenta. Sin guardar datos.',
+    features: ['Factura sin registro', 'PDF de alta calidad', 'XML Facturae 3.2.x'],
+  },
+  Starter: {
+    label: 'Starter', price: '€9', period: '/mes',
+    color: 'bg-blue-100 text-blue-700', ring: 'ring-blue-200',
+    description: 'Workspace completo para autónomos y freelancers.',
+    features: ['Clientes y productos', 'Borradores y proformas', 'Series de facturación', 'Dashboard'],
+  },
+  Growth: {
+    label: 'Growth', price: '€19', period: '/mes',
+    color: 'bg-violet-100 text-violet-700', ring: 'ring-violet-200',
+    description: 'Para equipos que escalan. Analytics y presupuestos incluidos.',
+    features: ['Todo Starter', 'Presupuestos', 'Analytics avanzado', 'Equipo (multi-usuario)', 'Cadena hash local'],
+  },
+  Compliance: {
+    label: 'Compliance', price: '€39', period: '/mes',
+    color: 'bg-emerald-100 text-emerald-700', ring: 'ring-emerald-200',
+    description: 'Cumplimiento VeriFactu total. Hash SHA-256 + envío automático AEAT.',
+    features: ['Todo Growth', 'Hash chain SHA-256', 'QR fiscal por factura', 'Envío automático AEAT', 'Registro inmutable'],
+  },
 }
 
 const COMPLIANCE_META: Record<ComplianceMode, { label: string; color: string; description: string }> = {
-  None:       { label: 'Sin cadena de hash',    color: 'bg-gray-100 text-gray-600',      description: 'Emisión simple. Sin registro inmutable ni envío a AEAT.' },
-  LocalChain: { label: 'Cadena local',          color: 'bg-violet-100 text-violet-700',  description: 'Registro con hash SHA-256 encadenado. Sin envío a AEAT.' },
-  VeriFactu:  { label: 'VeriFactu completo',    color: 'bg-emerald-100 text-emerald-700',description: 'Hash encadenado + envío automático a AEAT (RD 1007/2023).' },
+  None:       { label: 'Sin cadena de hash',  color: 'bg-gray-100 text-gray-600',      description: 'Emisión simple. Sin registro inmutable ni envío a AEAT.' },
+  LocalChain: { label: 'Cadena local',        color: 'bg-violet-100 text-violet-700',  description: 'Registro con hash SHA-256 encadenado. Sin envío a AEAT.' },
+  VeriFactu:  { label: 'VeriFactu completo',  color: 'bg-emerald-100 text-emerald-700',description: 'Hash encadenado + envío automático a AEAT (RD 1007/2023).' },
 }
-
-interface Feature { label: string; plans: SubscriptionPlan[] }
-
-const FEATURES: Feature[] = [
-  { label: 'Guardar borradores',              plans: ['Free', 'Starter', 'Growth', 'Compliance'] },
-  { label: 'Emitir facturas oficiales',       plans: ['Starter', 'Growth', 'Compliance'] },
-  { label: 'Clientes y productos',            plans: ['Starter', 'Growth', 'Compliance'] },
-  { label: 'Equipo (múltiples usuarios)',     plans: ['Growth', 'Compliance'] },
-  { label: 'Analytics y reporting',          plans: ['Growth', 'Compliance'] },
-  { label: 'Cadena de hash local',            plans: ['Growth', 'Compliance'] },
-  { label: 'Envío a AEAT (VeriFactu)',        plans: ['Compliance'] },
-  { label: 'Código QR VeriFactu',             plans: ['Compliance'] },
-]
 
 const PLAN_ORDER: SubscriptionPlan[] = ['Free', 'Starter', 'Growth', 'Compliance']
 
@@ -783,10 +858,11 @@ function PlanTab({ issuer }: { issuer: IssuerResponse | null }) {
     return <div className="animate-pulse h-64 bg-surface-container rounded-2xl" />
   }
 
-  const plan       = issuer.plan       ?? 'Free'
+  const plan      = issuer.plan         ?? 'Free'
   const compliance = issuer.complianceMode ?? 'None'
-  const planMeta   = PLAN_META[plan]
-  const compMeta   = COMPLIANCE_META[compliance]
+  const planMeta  = PLAN_META[plan]
+  const compMeta  = COMPLIANCE_META[compliance]
+  const planIndex = PLAN_ORDER.indexOf(plan)
 
   return (
     <div className="space-y-6 max-w-2xl">
@@ -796,20 +872,21 @@ function PlanTab({ issuer }: { issuer: IssuerResponse | null }) {
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant mb-1.5">Plan actual</p>
-            <div className="flex items-center gap-2 mb-2">
+            <div className="flex items-baseline gap-2 mb-1">
               <span className={`inline-flex items-center px-3 py-1 rounded-full text-[13px] font-bold ${planMeta.color}`}>
                 {planMeta.label}
               </span>
+              <span className="text-[22px] font-bold text-on-surface">{planMeta.price}</span>
+              <span className="text-[12px] text-on-surface-variant">{planMeta.period}</span>
             </div>
-            <p className="text-[13px] text-on-surface-variant">{planMeta.description}</p>
+            <p className="text-[13px] text-on-surface-variant mt-1">{planMeta.description}</p>
           </div>
           <CreditCard className="h-8 w-8 text-outline-variant shrink-0" />
         </div>
 
-        {/* Compliance mode + plan date */}
         <div className="mt-4 pt-4 border-t border-outline-variant/10 space-y-2">
-          <div className="flex items-center gap-3">
-            <span className="text-[12px] text-on-surface-variant">Modo de compliance:</span>
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="text-[12px] text-on-surface-variant">Compliance:</span>
             <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-medium ${compMeta.color}`}>
               {compMeta.label}
             </span>
@@ -826,62 +903,354 @@ function PlanTab({ issuer }: { issuer: IssuerResponse | null }) {
         </div>
       </div>
 
-      {/* Feature matrix */}
-      <div className="rounded-2xl border border-outline-variant/10 bg-surface-container-lowest overflow-hidden">
-        <div className="px-6 py-4 border-b border-outline-variant/10">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">Comparativa de planes</p>
+      {/* Plan selector cards */}
+      <div>
+        <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant mb-3">Cambiar de plan</p>
+        <div className="space-y-3">
+          {PLAN_ORDER.filter(p => p !== 'Free').map((p) => {
+            const meta      = PLAN_META[p]
+            const isCurrent = p === plan
+            const isUpgrade = PLAN_ORDER.indexOf(p) > planIndex
+            const stripeUrl = STRIPE_LINKS[p]
+
+            return (
+              <div
+                key={p}
+                className={`rounded-2xl border p-5 transition-all ${
+                  isCurrent
+                    ? `border-2 ${meta.ring} bg-surface-container-lowest`
+                    : 'border-outline-variant/15 bg-surface-container-lowest hover:border-outline-variant/30'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 mb-1 flex-wrap">
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[12px] font-bold ${meta.color}`}>
+                        {meta.label}
+                      </span>
+                      {isCurrent && (
+                        <span className="text-[11px] font-semibold text-on-surface-variant bg-surface-container px-2 py-0.5 rounded-full">
+                          Plan actual
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-baseline gap-1 mb-1">
+                      <span className="text-[20px] font-bold text-on-surface">{meta.price}</span>
+                      <span className="text-[12px] text-on-surface-variant">{meta.period} · IVA no incluido</span>
+                    </div>
+                    <p className="text-[12.5px] text-on-surface-variant">{meta.description}</p>
+                    <ul className="mt-2 space-y-0.5">
+                      {meta.features.map((f) => (
+                        <li key={f} className="flex items-center gap-1.5 text-[12px] text-on-surface-variant">
+                          <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                          {f}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {/* CTA */}
+                  <div className="flex-shrink-0 flex flex-col items-end gap-2 pt-0.5">
+                    {isCurrent ? (
+                      <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-emerald-700">
+                        <Check className="h-4 w-4" /> Activo
+                      </span>
+                    ) : isUpgrade ? (
+                      <a
+                        href={stripeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all"
+                      >
+                        <CreditCard className="h-3.5 w-3.5" />
+                        Contratar
+                      </a>
+                    ) : (
+                      <a
+                        href="mailto:soporte@facturas.app?subject=Cambio%20de%20plan"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-outline-variant/30 text-on-surface text-[13px] font-medium hover:bg-surface-container transition-colors"
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                        Solicitar
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })}
         </div>
-        <table className="w-full">
-          <thead>
-            <tr className="border-b border-outline-variant/10">
-              <th className="text-left px-6 py-3 text-[11px] font-semibold text-on-surface-variant uppercase tracking-wide w-1/2">Función</th>
-              {PLAN_ORDER.map((p) => (
-                <th key={p} className={`text-center px-3 py-3 text-[11px] font-semibold uppercase tracking-wide ${p === plan ? 'text-primary' : 'text-on-surface-variant'}`}>
-                  {p}
-                  {p === plan && <span className="block text-[9px] normal-case tracking-normal font-normal opacity-70">actual</span>}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-outline-variant/5">
-            {FEATURES.map((feat) => (
-              <tr key={feat.label} className="hover:bg-surface-container/40 transition-colors">
-                <td className="px-6 py-3 text-[13px] text-on-surface">{feat.label}</td>
-                {PLAN_ORDER.map((p) => {
-                  const included = feat.plans.includes(p)
-                  const isCurrent = p === plan
-                  return (
-                    <td key={p} className={`text-center px-3 py-3 ${isCurrent ? 'bg-primary/[0.04]' : ''}`}>
-                      {included
-                        ? <Check className={`h-4 w-4 mx-auto ${isCurrent ? 'text-primary' : 'text-emerald-500'}`} />
-                        : <X className="h-4 w-4 mx-auto text-outline-variant/40" />
-                      }
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
       </div>
 
-      {/* Upgrade CTA */}
-      {plan !== 'Compliance' && (
-        <div className="rounded-2xl border border-outline-variant/10 bg-surface-container-lowest p-6 flex items-start gap-4">
-          <Mail className="h-5 w-5 text-primary shrink-0 mt-0.5" />
-          <div>
-            <p className="text-[13px] font-semibold text-on-surface mb-1">¿Quieres cambiar de plan?</p>
-            <p className="text-[13px] text-on-surface-variant">
-              Los cambios de plan son gestionados por el equipo de Facturas.
-              Escríbenos a{' '}
-              <a href="mailto:soporte@facturas.app" className="text-primary underline underline-offset-2">
-                soporte@facturas.app
-              </a>
-              {' '}y te ayudamos en menos de 24 horas.
-            </p>
-          </div>
+      {/* Info box: billing and cancellation */}
+      <div className="rounded-2xl border border-outline-variant/10 bg-surface-container p-5 space-y-2">
+        <p className="text-[12px] font-semibold text-on-surface">Facturación y cancelación</p>
+        <ul className="space-y-1 text-[12px] text-on-surface-variant">
+          <li>· Suscripción mensual. Se renueva automáticamente el mismo día de cada mes.</li>
+          <li>· El upgrade es efectivo inmediatamente. El downgrade, al inicio del siguiente ciclo.</li>
+          <li>· Puedes cancelar en cualquier momento — mantienes el acceso hasta fin del periodo pagado.</li>
+          <li>· Derecho de desistimiento de 14 días si no has emitido facturas (Ley 3/2014 Art. 72).</li>
+          <li>· Las facturas de tu suscripción las emite Stripe y llegan por email.</li>
+        </ul>
+        <p className="text-[11px] text-on-surface-variant/60 pt-1">
+          IVA 21% aplicado a clientes con NIF español. Exento para empresas UE con NIF intracomunitario.
+        </p>
+      </div>
+
+      {/* Contact fallback */}
+      <div className="rounded-2xl border border-outline-variant/10 bg-surface-container-lowest p-5 flex items-start gap-3">
+        <Mail className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+        <div>
+          <p className="text-[13px] font-semibold text-on-surface mb-0.5">¿Tienes dudas o necesitas factura española?</p>
+          <p className="text-[12.5px] text-on-surface-variant">
+            Escríbenos a{' '}
+            <a href="mailto:soporte@facturas.app" className="text-primary underline underline-offset-2">
+              soporte@facturas.app
+            </a>
+            {' '}— respondemos en menos de 24 h.
+          </p>
         </div>
-      )}
+      </div>
+    </div>
+  )
+}
+
+// ── MFA / TOTP card ───────────────────────────────────────────────────────────
+
+function MfaCard() {
+  const user        = useAuthStore((s) => s.user)
+  const login       = useAuthStore((s) => s.login)
+  const accessToken = useAuthStore((s) => s.accessToken)
+  const [phase, setPhase]     = useState<'idle' | 'setup' | 'disable'>('idle')
+  const [secret, setSecret]   = useState<string | null>(null)
+  const [otpUri, setOtpUri]   = useState<string | null>(null)
+  const [copied, setCopied]   = useState(false)
+  const [code, setCode]       = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError]   = useState<string | null>(null)
+  const [done, setDone]     = useState(false)
+
+  const mfaEnabled = user?.mfaEnabled ?? false
+
+  const startSetup = async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await authApi.mfaSetup()
+      setSecret(res.secret)
+      setOtpUri(res.otpauthUri)
+      setPhase('setup')
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { error?: string } } }
+      setError(err?.response?.data?.error ?? 'Error al iniciar la configuración MFA.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const confirmSetup = async () => {
+    if (code.length < 6) { setError('Introduce el código de 6 dígitos.'); return }
+    setLoading(true)
+    setError(null)
+    try {
+      await authApi.mfaVerifySetup(code)
+      if (user) login({ ...user, mfaEnabled: true }, accessToken ?? '')
+      setPhase('idle')
+      setCode('')
+      setDone(true)
+      setTimeout(() => setDone(false), 4000)
+    } catch {
+      setError('Código incorrecto. Verifica la hora de tu dispositivo e inténtalo de nuevo.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const confirmDisable = async () => {
+    if (code.length < 6) { setError('Introduce el código de 6 dígitos.'); return }
+    setLoading(true)
+    setError(null)
+    try {
+      await authApi.mfaDisable(code)
+      if (user) login({ ...user, mfaEnabled: false }, accessToken ?? '')
+      setPhase('idle')
+      setCode('')
+      setDone(true)
+      setTimeout(() => setDone(false), 4000)
+    } catch {
+      setError('Código incorrecto o MFA ya desactivado.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/10 overflow-hidden">
+      <div className="px-6 py-4 border-b border-outline-variant/10 flex items-center gap-2">
+        <Smartphone className="h-4 w-4 text-on-surface-variant" />
+        <h2 className="text-[13px] font-semibold text-on-surface">Autenticación de dos factores</h2>
+        <span className="ml-auto">
+          {mfaEnabled ? (
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-emerald-700">
+              <ShieldCheck className="h-4 w-4" /> Activada
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-on-surface-variant/60">
+              <ShieldOff className="h-4 w-4" /> Desactivada
+            </span>
+          )}
+        </span>
+      </div>
+
+      <div className="p-6 space-y-4">
+        {phase === 'idle' && (
+          <>
+            <p className="text-[13px] text-on-surface-variant leading-relaxed">
+              {mfaEnabled
+                ? 'La 2FA está activa. Necesitarás tu aplicación de autenticación (Google Authenticator, Authy…) al iniciar sesión.'
+                : 'Añade una capa extra de seguridad. Cada vez que inicies sesión necesitarás un código de tu aplicación de autenticación.'}
+            </p>
+            <div className="flex items-center gap-3">
+              {mfaEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => { setPhase('disable'); setCode(''); setError(null) }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-error/30 text-error text-[13px] font-medium hover:bg-error-container transition-colors"
+                >
+                  Desactivar 2FA
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={startSetup}
+                  disabled={loading}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-primary text-white text-[13px] font-semibold hover:brightness-110 transition-all disabled:opacity-60"
+                >
+                  {loading ? (
+                    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+                    </svg>
+                  ) : (
+                    <Smartphone className="h-4 w-4" />
+                  )}
+                  Activar 2FA
+                </button>
+              )}
+              {done && !error && (
+                <span className="flex items-center gap-1.5 text-[12px] text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4" />
+                  {mfaEnabled ? '2FA activada correctamente' : '2FA desactivada'}
+                </span>
+              )}
+            </div>
+            {error && <p className="text-[12px] text-red-600">{error}</p>}
+          </>
+        )}
+
+        {phase === 'setup' && secret && (
+          <div className="space-y-4">
+            <p className="text-[13px] text-on-surface-variant leading-relaxed">
+              Abre tu aplicación de autenticación (Google Authenticator, Authy, Microsoft Authenticator…)
+              y añade una cuenta nueva introduciendo esta clave manualmente o usando el enlace de abajo.
+            </p>
+
+            {/* Secret key */}
+            <div className="rounded-xl border border-outline-variant/20 bg-surface-container p-4 space-y-2">
+              <p className="text-[11px] font-bold text-on-surface-variant uppercase tracking-widest">Clave secreta</p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 text-[14px] font-mono text-on-surface tracking-wider break-all">{secret}</code>
+                <button
+                  type="button"
+                  onClick={() => { navigator.clipboard.writeText(secret ?? ''); setCopied(true); setTimeout(() => setCopied(false), 2000) }}
+                  className="flex-shrink-0 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-surface text-on-surface-variant hover:bg-surface-container-high border border-outline-variant/20 transition-colors"
+                >
+                  {copied ? <><CheckCircle2 className="h-3.5 w-3.5 inline mr-1 text-emerald-600" />Copiado</> : 'Copiar'}
+                </button>
+              </div>
+            </div>
+
+            {otpUri && (
+              <a
+                href={otpUri}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-outline-variant/20 text-[13px] font-medium text-on-surface hover:bg-surface-container transition-colors"
+              >
+                <Smartphone className="h-4 w-4 text-on-surface-variant" />
+                Abrir en la app de autenticación
+              </a>
+            )}
+
+            <div className="space-y-3">
+              <Input
+                label="Código de verificación"
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="000000"
+                value={code}
+                onChange={(e) => { setCode(e.target.value.replace(/\D/g, '')); setError(null) }}
+              />
+              {error && <p className="text-[12px] text-red-600">{error}</p>}
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  onClick={confirmSetup}
+                  loading={loading}
+                  disabled={code.length < 6}
+                >
+                  Confirmar y activar
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => { setPhase('idle'); setCode(''); setError(null) }}
+                  className="px-4 py-2.5 rounded-xl border border-outline-variant/20 text-[13px] text-on-surface hover:bg-surface-container transition-colors"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {phase === 'disable' && (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-error-container/30 border border-error/20 p-4">
+              <p className="text-[13px] text-error font-medium">¿Seguro que quieres desactivar la 2FA?</p>
+              <p className="text-[12.5px] text-on-surface-variant mt-0.5">
+                Tu cuenta quedará protegida solo por contraseña.
+              </p>
+            </div>
+            <Input
+              label="Código de verificación actual"
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="000000"
+              value={code}
+              onChange={(e) => { setCode(e.target.value.replace(/\D/g, '')); setError(null) }}
+            />
+            {error && <p className="text-[12px] text-red-600">{error}</p>}
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                onClick={confirmDisable}
+                loading={loading}
+                disabled={code.length < 6}
+                className="bg-error hover:bg-error/90"
+              >
+                Desactivar 2FA
+              </Button>
+              <button
+                type="button"
+                onClick={() => { setPhase('idle'); setCode(''); setError(null) }}
+                className="px-4 py-2.5 rounded-xl border border-outline-variant/20 text-[13px] text-on-surface hover:bg-surface-container transition-colors"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

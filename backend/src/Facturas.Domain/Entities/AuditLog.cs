@@ -1,3 +1,5 @@
+using Facturas.Domain.Services;
+
 namespace Facturas.Domain.Entities;
 
 /// <summary>
@@ -22,7 +24,7 @@ public sealed class AuditLog : BaseEntity
     /// </summary>
     public string ChangesJson { get; private set; } = "{}";
 
-    // ── Retention (RD 1007/2023 Art. 3.6 — mínimo 4 años) ────────────────────
+    // ── Retention (RD 1007/2023 Art. 3.6 — mínimo 4 años desde el cierre del ejercicio fiscal) ──
     public DateTimeOffset RetainUntil { get; private set; }
 
     private AuditLog() { }
@@ -47,7 +49,10 @@ public sealed class AuditLog : BaseEntity
             IpAddress = ipAddress,
             UserAgent = userAgent,
             ChangesJson = changesJson ?? "{}",
-            RetainUntil = DateTimeOffset.UtcNow.AddYears(4)
+            // CL-004 FIX: 4 years from END of fiscal year (RD 1007/2023 Art. 3.6).
+            // Previously used DateTimeOffset.UtcNow.AddYears(4), which could purge
+            // logs up to 11 months before the legal minimum (for Jan events).
+            RetainUntil = FiscalCalendar.AuditLogRetainUntil(DateTimeOffset.UtcNow)
         };
     }
 }

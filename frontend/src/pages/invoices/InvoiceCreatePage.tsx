@@ -4,13 +4,13 @@ import { useForm, useFieldArray, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Trash2, CheckCircle2, FileText, X, AlertTriangle, Loader2 } from 'lucide-react'
+import { CheckCircle2, FileText, X, AlertTriangle, Loader2 } from 'lucide-react'
 import { Icon } from '../../components/ui/Icon'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { CounterpartySelector } from '../../components/counterparties/CounterpartySelector'
-import { ProductCombobox } from '../../components/products/ProductCombobox'
 import { InvoiceReferenceSelector } from '../../components/invoices/InvoiceReferenceSelector'
+import { LineItemsEditor } from '../../components/invoices/LineItemsEditor'
 import { useCreateInvoice } from '../../hooks/useInvoices'
 import { invoicesApi } from '../../api/invoices'
 import { useAuthStore } from '../../store/authStore'
@@ -41,11 +41,12 @@ const RECTIFY_TYPE_OPTIONS: { value: string; label: string; hint: string }[] = [
 // ── Zod schema ────────────────────────────────────────────────────────────────
 
 const lineSchema = z.object({
-  description:  z.string().min(1, 'Obligatorio'),
-  quantity:     z.coerce.number().positive('Cantidad > 0'),
-  unitPrice:    z.coerce.number().min(0),
-  vatRate:      z.coerce.number().refine((v) => [0, 4, 10, 21].includes(v), 'IVA inválido'),
-  discountRate: z.coerce.number().min(0).max(100).default(0),
+  description:     z.string().min(1, 'Obligatorio'),
+  quantity:        z.coerce.number().positive('Cantidad > 0'),
+  unitPrice:       z.coerce.number().min(0),
+  vatRate:         z.coerce.number().refine((v) => [0, 4, 10, 21].includes(v), 'IVA inválido'),
+  discountRate:    z.coerce.number().min(0).max(100).default(0),
+  withholdingRate: z.coerce.number().min(0).max(50).default(0),
 })
 
 const schema = z.object({
@@ -84,13 +85,6 @@ const schema = z.object({
 
 type FormValues = z.infer<typeof schema>
 
-const VAT_OPTIONS = [
-  { value: 21, label: '21%' },
-  { value: 10, label: '10%' },
-  { value: 4,  label: '4%'  },
-  { value: 0,  label: '0% (exento)' },
-]
-
 function categoryToInvoiceType(category: InvoiceCategory, rectifyType?: string): string {
   if (category === 'simplified') return 'F2'
   if (category === 'rectifying') return rectifyType ?? 'R1'
@@ -124,7 +118,7 @@ export default function InvoiceCreatePage() {
         rectifyType:         'R1',
         rectificationMethod: 'Substitution',
         issueDate:           new Date().toISOString().split('T')[0],
-        lines: [{ description: '', quantity: 1, unitPrice: 0, vatRate: 21, discountRate: 0 }],
+        lines: [{ description: '', quantity: 1, unitPrice: 0, vatRate: 21, discountRate: 0, withholdingRate: 0 }],
       },
     })
 
@@ -172,11 +166,12 @@ export default function InvoiceCreatePage() {
       setOriginalInvoice(summary)
       setValue('customerId', detail.customerId)
       setValue('lines', detail.lines.map((l) => ({
-        description:  l.description,
-        quantity:     l.quantity,
-        unitPrice:    l.unitPriceWithoutTax,
-        vatRate:      l.taxRate,
-        discountRate: l.discountRate,
+        description:     l.description,
+        quantity:        l.quantity,
+        unitPrice:       l.unitPriceWithoutTax,
+        vatRate:         l.taxRate,
+        discountRate:    l.discountRate,
+        withholdingRate: l.withholdingRate ?? 0,
       })))
     }).catch(() => { /* silently ignore — user can select manually */ })
   }, [rectifyId]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -199,11 +194,12 @@ export default function InvoiceCreatePage() {
       const detail = await invoicesApi.getById(inv.id)
       setValue('customerId', detail.customerId)
       setValue('lines', detail.lines.map((l) => ({
-        description:  l.description,
-        quantity:     l.quantity,
-        unitPrice:    l.unitPriceWithoutTax,
-        vatRate:      l.taxRate,
-        discountRate: l.discountRate,
+        description:     l.description,
+        quantity:        l.quantity,
+        unitPrice:       l.unitPriceWithoutTax,
+        vatRate:         l.taxRate,
+        discountRate:    l.discountRate,
+        withholdingRate: l.withholdingRate ?? 0,
       })))
     } catch {
       // If detail fetch fails just keep the selector showing error state
@@ -234,15 +230,6 @@ export default function InvoiceCreatePage() {
     if (ok) setStep(2)
   }, [trigger, isRectifying, originalInvoice])
 
-  const totals = (lines ?? []).reduce(
-    (acc, l) => {
-      const net = (l.quantity || 0) * (l.unitPrice || 0) * (1 - (l.discountRate || 0) / 100)
-      const vat = net * ((l.vatRate ?? 21) / 100)
-      return { net: acc.net + net, vat: acc.vat + vat, total: acc.total + net + vat }
-    },
-    { net: 0, vat: 0, total: 0 }
-  )
-
   const onSubmit = async (values: FormValues) => {
     const invoiceType = categoryToInvoiceType(values.category, values.rectifyType)
     const result = await createInvoice.mutateAsync({
@@ -262,6 +249,7 @@ export default function InvoiceCreatePage() {
         taxType:             rateToTaxType(l.vatRate),
         taxRate:             l.vatRate,
         discountRate:        l.discountRate || 0,
+        withholdingRate:     l.withholdingRate || 0,
       })),
     })
     setCreatedId(result.id)
@@ -340,7 +328,7 @@ export default function InvoiceCreatePage() {
           <Icon name="arrow_back" size={20} />
         </button>
         <div className="flex-1">
-          <h1 className="text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
+          <h1 className="text-2xl sm:text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
             {rectifyId ? 'Rectificar factura' : 'Nueva factura'}
           </h1>
         </div>
@@ -713,102 +701,18 @@ export default function InvoiceCreatePage() {
           <motion.div key="step2" initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.2 }} className="space-y-4">
 
         {/* ── Líneas ──────────────────────────────────────────────────────── */}
-        <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
-          <div className="flex items-center justify-between mb-6">
-            <div className="flex items-center gap-3">
-              <div className="w-1 h-6 bg-primary rounded-full" />
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-widest text-on-surface-variant">
-                  {isRectifying ? 'Conceptos corregidos' : 'Qué incluye'}
-                </p>
-                {isRectifying && (
-                  <p className="text-[11px] text-on-surface-variant/60 mt-0.5">
-                    Modifica las líneas con los importes correctos
-                  </p>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => append({ description: '', quantity: 1, unitPrice: 0, vatRate: 21, discountRate: 0 })}
-              className="flex items-center gap-1.5 text-[13px] text-primary font-semibold hover:text-primary/80 transition-colors"
-            >
-              <Icon name="add" size={16} className="text-primary" />
-              Añadir línea
-            </button>
-          </div>
-
-          <div className="grid grid-cols-[1fr_72px_96px_64px_32px] gap-2 mb-2 px-0.5">
-            {['Descripción', 'Cant.', 'Precio', 'IVA', ''].map((h) => (
-              <span key={h} className="text-[11px] text-on-surface-variant font-medium">{h}</span>
-            ))}
-          </div>
-
-          <AnimatePresence>
-            {fields.map((field, index) => (
-              <motion.div
-                key={field.id}
-                initial={{ opacity: 0, y: -6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ duration: 0.15 }}
-                className="grid grid-cols-[1fr_72px_96px_64px_32px] gap-2 items-start mb-2"
-              >
-                <Controller
-                  name={`lines.${index}.description`}
-                  control={control}
-                  render={({ field }) => (
-                    <ProductCombobox
-                      value={field.value}
-                      onChange={field.onChange}
-                      onProductSelect={(p) => {
-                        setValue(`lines.${index}.description`, p.description ?? p.name)
-                        setValue(`lines.${index}.unitPrice`,   p.unitPrice)
-                        setValue(`lines.${index}.vatRate`,     p.taxRate)
-                        setValue(`lines.${index}.discountRate`, p.discountRate)
-                      }}
-                      error={errors.lines?.[index]?.description?.message}
-                    />
-                  )}
-                />
-                <Input type="number" step="0.01" min="0" placeholder="1" {...register(`lines.${index}.quantity`)} />
-                <Input type="number" step="0.01" min="0" placeholder="0,00" suffix="€" {...register(`lines.${index}.unitPrice`)} />
-                <select
-                  {...register(`lines.${index}.vatRate`)}
-                  className="h-12 w-full rounded-xl border border-outline-variant/20 bg-surface-container-lowest px-2 text-[13px] text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
-                >
-                  {VAT_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>{o.label}</option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => fields.length > 1 && remove(index)}
-                  disabled={fields.length === 1}
-                  className="h-12 w-8 flex items-center justify-center rounded-xl text-on-surface-variant/30 hover:text-error hover:bg-error-container transition-colors disabled:opacity-20 disabled:cursor-not-allowed"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </motion.div>
-            ))}
-          </AnimatePresence>
-
-          {/* Totals */}
-          <div className="mt-6 pt-5 border-t border-outline-variant/10 space-y-2 text-[13.5px]">
-            <div className="flex justify-between text-on-surface-variant">
-              <span>Base imponible</span>
-              <span className="font-medium text-on-surface tabular-nums">{formatEuro(totals.net)}</span>
-            </div>
-            <div className="flex justify-between text-on-surface-variant">
-              <span>IVA</span>
-              <span className="font-medium text-on-surface tabular-nums">{formatEuro(totals.vat)}</span>
-            </div>
-            <div className="flex justify-between text-[15px] font-semibold text-on-surface pt-3 border-t border-outline-variant/10">
-              <span>Total</span>
-              <span className="tabular-nums">{formatEuro(totals.total)}</span>
-            </div>
-          </div>
-        </div>
+        <LineItemsEditor
+          control={control}
+          register={register}
+          setValue={setValue}
+          fields={fields}
+          append={append}
+          remove={remove}
+          lines={lines ?? []}
+          errors={errors}
+          sectionLabel={isRectifying ? 'Conceptos corregidos' : 'Qué incluye'}
+          sectionHint={isRectifying ? 'Modifica las líneas con los importes correctos' : undefined}
+        />
 
         {/* ── Notas ───────────────────────────────────────────────────────── */}
         <div className="bg-surface-container-lowest rounded-xl p-8 border border-outline-variant/10">
@@ -835,7 +739,10 @@ export default function InvoiceCreatePage() {
       </form>
 
       {/* Fixed footer */}
-      <div className="fixed bottom-0 left-0 md:left-[200px] right-0 z-20 backdrop-blur-md bg-background/80 border-t border-outline-variant/10 px-4 md:px-8 py-4">
+      <div
+        className="fixed bottom-16 md:bottom-0 left-0 md:left-[200px] right-0 z-30 backdrop-blur-md bg-background/80 border-t border-outline-variant/10 px-4 md:px-8 py-3 md:py-4"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+      >
         <div className="max-w-2xl mx-auto flex justify-end gap-3">
           {step === 1 ? (
             <>

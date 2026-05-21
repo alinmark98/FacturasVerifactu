@@ -4,13 +4,16 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Plus, Search, Package, Pencil, Trash2, X } from 'lucide-react'
+import { Plus, Search, Package, Pencil, Trash2, X, ChevronLeft, ChevronRight } from 'lucide-react'
+
+const PAGE_SIZE = 25
 import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import ConfirmDialog from '../../components/ui/ConfirmDialog'
 import { productsApi, type CreateProductRequest, type UpdateProductRequest, type ProductSummary } from '../../api/products'
 import { useAuthStore } from '../../store/authStore'
 import { formatEuro } from '../../utils/formatters'
+import { useDebounce } from '../../hooks/useDebounce'
 
 // ── VAT options (Spanish rates) ───────────────────────────────────────────────
 const VAT_OPTIONS = [
@@ -55,12 +58,12 @@ function ModalShell({
         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
       >
-        <div className="bg-white rounded-2xl shadow-xl border border-gray-100/80 w-full max-w-lg pointer-events-auto overflow-hidden max-h-[90vh] flex flex-col">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-50 flex-shrink-0">
-            <h2 className="text-[15px] font-semibold text-gray-900">{title}</h2>
+        <div className="bg-surface rounded-2xl shadow-xl border border-outline-variant/10 w-full max-w-lg pointer-events-auto overflow-hidden max-h-[90vh] flex flex-col">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-outline-variant/5 flex-shrink-0">
+            <h2 className="text-[15px] font-semibold text-on-surface">{title}</h2>
             <button
               onClick={onClose}
-              className="h-7 w-7 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-700 transition-colors"
+              className="h-7 w-7 flex items-center justify-center rounded-lg text-on-surface-variant/60 hover:bg-surface-container hover:text-on-surface transition-colors"
             >
               <X className="h-4 w-4" />
             </button>
@@ -102,16 +105,16 @@ function ProductForm({
 
       {/* Description */}
       <div className="space-y-1.5">
-        <label className="text-[13px] font-medium text-gray-700">
-          Descripción <span className="text-gray-400 font-normal">(opcional)</span>
+        <label className="text-[13px] font-medium text-on-surface-variant">
+          Descripción <span className="text-on-surface-variant/50 font-normal">(opcional)</span>
         </label>
         <textarea
           rows={2}
           placeholder="Descripción que aparecerá en la línea de factura/presupuesto"
-          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 bg-white text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all resize-none"
+          className="w-full px-3.5 py-2.5 rounded-xl border border-outline-variant/20 bg-surface text-[13px] text-on-surface placeholder:text-outline/50 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all resize-none"
           {...register('description')}
         />
-        <p className="text-[11px] text-gray-400">
+        <p className="text-[11px] text-on-surface-variant/60">
           Si se deja vacía, se usará el nombre como descripción de línea.
         </p>
       </div>
@@ -126,12 +129,12 @@ function ProductForm({
           {...register('sku')}
         />
         <div className="space-y-1.5">
-          <label className="text-[13px] font-medium text-gray-700">Unidad</label>
+          <label className="text-[13px] font-medium text-on-surface-variant">Unidad</label>
           <div className="relative">
             <input
               list="unit-suggestions"
               placeholder="Unidad"
-              className="w-full h-10 px-3.5 rounded-lg border border-gray-200 bg-white text-sm text-gray-900 placeholder:text-gray-400 hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
+              className="w-full h-10 px-3.5 rounded-lg border border-outline-variant/20 bg-surface text-[13px] text-on-surface placeholder:text-outline/50 hover:border-outline-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
               {...register('unit')}
             />
             <datalist id="unit-suggestions">
@@ -158,12 +161,12 @@ function ProductForm({
           {...register('unitPrice')}
         />
         <div className="space-y-1.5">
-          <label className="text-[13px] font-medium text-gray-700">
+          <label className="text-[13px] font-medium text-on-surface-variant">
             Tipo de IVA <span className="text-red-500">*</span>
           </label>
           <select
             {...register('taxRate')}
-            className="w-full h-10 px-3.5 rounded-lg border border-gray-200 bg-white text-sm text-gray-900 hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
+            className="w-full h-10 px-3.5 rounded-lg border border-outline-variant/20 bg-surface text-[13px] text-on-surface hover:border-outline-variant/40 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
           >
             {VAT_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>{o.label}</option>
@@ -221,18 +224,25 @@ export default function ProductsPage() {
   const queryClient = useQueryClient()
   const issuerId    = useAuthStore((s) => s.user?.tenantId ?? '')
 
-  const [search, setSearch]         = useState('')
-  const [showCreate, setShowCreate] = useState(false)
-  const [editProduct, setEditProduct] = useState<ProductSummary | null>(null)
+  const [search, setSearch]             = useState('')
+  const debouncedSearch                 = useDebounce(search, 300)
+  const [page, setPage]                 = useState(1)
+  const [showCreate, setShowCreate]     = useState(false)
+  const [editProduct, setEditProduct]   = useState<ProductSummary | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ProductSummary | null>(null)
 
   // ── Data ──────────────────────────────────────────────────────────────────
-  const { data: products = [], isLoading } = useQuery({
-    queryKey:  ['products', 'list', issuerId, search],
-    queryFn:   () => productsApi.list({ issuerId, search: search || undefined }),
+  const { data, isLoading } = useQuery({
+    queryKey:  ['products', 'list', issuerId, debouncedSearch, page],
+    queryFn:   () => productsApi.listPaged({ issuerId, search: debouncedSearch || undefined, page, pageSize: PAGE_SIZE }),
     enabled:   !!issuerId,
     staleTime: 15_000,
+    placeholderData: (prev) => prev,
   })
+
+  const products   = data?.items      ?? []
+  const totalCount = data?.total      ?? 0
+  const totalPages = data?.totalPages ?? 1
 
   // ── Mutations ─────────────────────────────────────────────────────────────
   const createMutation = useMutation({
@@ -317,36 +327,48 @@ export default function ProductsPage() {
   return (
     <div>
       {/* Header */}
-      <div className="flex items-start justify-between mb-8">
-        <div>
-          <h1 className="text-[28px] font-semibold tracking-tight text-gray-900">Productos</h1>
-          <p className="text-[15px] text-gray-400 mt-1">
-            {isLoading
-              ? 'Cargando catálogo...'
-              : products.length
-              ? `${products.length} ${products.length === 1 ? 'producto' : 'productos'} en tu catálogo`
-              : 'Tu catálogo de productos y servicios'}
-          </p>
+      <div className="mb-6 sm:mb-8">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl sm:text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">Productos</h1>
+            <p className="text-[13px] sm:text-[15px] text-on-surface-variant mt-1.5 sm:mt-2">
+              {isLoading
+                ? 'Cargando catálogo...'
+                : products.length
+                ? `${totalCount} ${totalCount === 1 ? 'producto' : 'productos'} en tu catálogo`
+                : 'Tu catálogo de productos y servicios'}
+            </p>
+          </div>
+          <button
+            onClick={() => setShowCreate(true)}
+            className="hidden sm:flex items-center gap-2 bg-primary text-white font-semibold px-5 py-2.5 rounded-full shadow-sm hover:brightness-110 transition-all text-sm shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            Nuevo producto
+          </button>
         </div>
-        <Button onClick={() => setShowCreate(true)}>
+        <button
+          onClick={() => setShowCreate(true)}
+          className="sm:hidden mt-3 w-full flex items-center justify-center gap-2 bg-primary text-white font-semibold h-11 rounded-full shadow-sm hover:brightness-110 transition-all text-sm"
+        >
           <Plus className="h-4 w-4" />
           Nuevo producto
-        </Button>
+        </button>
       </div>
 
       {/* Search */}
-      <div className="relative max-w-xs mb-6">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+      <div className="relative w-full sm:max-w-sm mb-6">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-on-surface-variant" />
         <input
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setSearch(e.target.value); setPage(1) }}
           placeholder="Buscar por nombre, ref. o descripción..."
-          className="w-full h-9 pl-9 pr-4 rounded-xl border border-gray-200 bg-white text-[13.5px] placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
+          className="w-full h-10 pl-10 pr-4 rounded-xl border-none bg-surface-container-lowest text-[13.5px] text-on-surface placeholder:text-outline/50 focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all shadow-[0_2px_8px_rgba(0,0,0,0.04)]"
         />
       </div>
 
       {/* Hint banner */}
-      {!isLoading && products.length > 0 && !search && (
+      {!isLoading && products.length > 0 && !debouncedSearch && (
         <div className="mb-4 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-100 text-[12px] text-blue-700">
           <Package className="h-4 w-4 flex-shrink-0" />
           <span>
@@ -361,42 +383,45 @@ export default function ProductsPage() {
 
       {/* List */}
       {isLoading ? (
-        <div className="card">
+        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5">
           {[...Array(5)].map((_, i) => (
-            <div key={i} className="flex items-center gap-4 px-6 py-4 border-b border-gray-50 last:border-0 animate-pulse">
-              <div className="h-9 w-9 rounded-xl bg-gray-100 flex-shrink-0" />
+            <div key={i} className="flex items-center gap-4 px-6 py-4 border-b border-outline-variant/5 last:border-0 animate-pulse">
+              <div className="h-9 w-9 rounded-xl bg-surface-container flex-shrink-0" />
               <div className="flex-1 space-y-1.5">
-                <div className="h-3 bg-gray-100 rounded-full w-40" />
-                <div className="h-2.5 bg-gray-50 rounded-full w-24" />
+                <div className="h-3 bg-surface-container rounded-full w-40" />
+                <div className="h-2.5 bg-surface-container rounded-full w-24" />
               </div>
-              <div className="h-4 bg-gray-100 rounded-full w-16" />
+              <div className="h-4 bg-surface-container rounded-full w-16" />
             </div>
           ))}
         </div>
       ) : !products.length ? (
-        <div className="card flex flex-col items-center justify-center py-24 text-center">
-          <div className="h-16 w-16 rounded-3xl bg-gray-50 flex items-center justify-center mb-5">
-            <Package className="h-8 w-8 text-gray-200" />
+        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5 flex flex-col items-center justify-center py-16 sm:py-24 text-center">
+          <div className="h-16 w-16 rounded-3xl bg-surface-container flex items-center justify-center mb-5">
+            <Package className="h-8 w-8 text-on-surface-variant/30" />
           </div>
-          <h3 className="text-[16px] font-semibold text-gray-900 mb-1.5">
+          <h3 className="text-[16px] font-semibold text-on-surface mb-1.5">
             {search ? 'Sin resultados' : 'Tu catálogo está vacío'}
           </h3>
-          <p className="text-[13.5px] text-gray-400 max-w-[240px] leading-relaxed mb-6">
-            {search
+          <p className="text-[13.5px] text-on-surface-variant max-w-[240px] leading-relaxed mb-6">
+            {debouncedSearch
               ? 'Prueba con otro nombre o referencia.'
               : 'Añade tus productos y servicios para reutilizarlos en presupuestos y facturas.'}
           </p>
-          {!search && (
-            <Button size="sm" onClick={() => setShowCreate(true)}>
+          {!debouncedSearch && (
+            <button
+              onClick={() => setShowCreate(true)}
+              className="flex items-center gap-2 bg-primary text-white font-semibold px-5 py-2.5 rounded-full text-sm hover:brightness-110 transition-all"
+            >
               <Plus className="h-4 w-4" />
               Crear producto
-            </Button>
+            </button>
           )}
         </div>
       ) : (
-        <div className="card overflow-hidden">
+        <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/5 overflow-hidden">
           {/* Table header */}
-          <div className="hidden sm:grid grid-cols-[1fr_100px_80px_80px_72px] gap-4 px-6 py-2.5 bg-gray-50/80 border-b border-gray-100 text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
+          <div className="hidden sm:grid grid-cols-[1fr_100px_80px_80px_72px] gap-4 px-6 py-2.5 bg-surface-container/40 border-b border-outline-variant/10 text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider">
             <span>Producto</span>
             <span className="text-right">Precio</span>
             <span className="text-right">IVA</span>
@@ -410,35 +435,35 @@ export default function ProductsPage() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ delay: i * 0.025 }}
-              className="group grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_100px_80px_80px_72px] gap-4 items-center px-6 py-4 hover:bg-gray-50/80 transition-colors border-b border-gray-50 last:border-0"
+              className="group grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_100px_80px_80px_72px] gap-4 items-center px-6 py-4 hover:bg-surface-container-low transition-colors border-b border-outline-variant/5 last:border-0"
             >
               {/* Product info */}
               <div className="flex items-center gap-3 min-w-0">
-                <div className="h-9 w-9 rounded-xl bg-blue-50 flex items-center justify-center flex-shrink-0">
-                  <Package className="h-[18px] w-[18px] text-blue-600" />
+                <div className="h-9 w-9 rounded-xl bg-primary-fixed flex items-center justify-center flex-shrink-0">
+                  <Package className="h-[18px] w-[18px] text-on-primary-fixed-variant" />
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <p className="text-[13.5px] font-medium text-gray-900 truncate">{p.name}</p>
+                    <p className="text-[13.5px] font-medium text-on-surface truncate">{p.name}</p>
                     {p.sku && (
-                      <span className="text-[10px] font-mono text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded flex-shrink-0">
+                      <span className="text-[10px] font-mono text-on-surface-variant bg-surface-container px-1.5 py-0.5 rounded flex-shrink-0">
                         {p.sku}
                       </span>
                     )}
                   </div>
                   {p.description
-                    ? <p className="text-[12px] text-gray-400 truncate mt-0.5">{p.description}</p>
-                    : <p className="text-[12px] text-gray-300 mt-0.5">{p.unit}</p>
+                    ? <p className="text-[12px] text-on-surface-variant truncate mt-0.5">{p.description}</p>
+                    : <p className="text-[12px] text-on-surface-variant/50 mt-0.5">{p.unit}</p>
                   }
                 </div>
               </div>
 
               {/* Price */}
               <div className="flex items-center justify-end gap-0.5">
-                <span className="text-[13.5px] font-semibold text-gray-900 tabular-nums">
+                <span className="text-[13.5px] font-semibold text-on-surface tabular-nums">
                   {formatEuro(p.unitPrice)}
                 </span>
-                <span className="text-[11px] text-gray-400">/{p.unit}</span>
+                <span className="text-[11px] text-on-surface-variant">/{p.unit}</span>
               </div>
 
               {/* Tax badge */}
@@ -449,8 +474,8 @@ export default function ProductsPage() {
               {/* Discount */}
               <div className="hidden sm:flex items-center justify-end">
                 {p.discountRate > 0
-                  ? <span className="text-[13px] text-gray-600">{p.discountRate}%</span>
-                  : <span className="text-[13px] text-gray-300">—</span>
+                  ? <span className="text-[13px] text-on-surface-variant">{p.discountRate}%</span>
+                  : <span className="text-[13px] text-on-surface-variant/30">—</span>
                 }
               </div>
 
@@ -459,14 +484,14 @@ export default function ProductsPage() {
                 <button
                   onClick={() => openEdit(p)}
                   title="Editar producto"
-                  className="h-8 w-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-blue-50 hover:text-blue-600 transition-colors"
+                  className="h-8 w-8 flex items-center justify-center rounded-lg text-on-surface-variant hover:bg-primary-fixed hover:text-on-primary-fixed-variant transition-colors"
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
                 <button
                   onClick={() => setDeleteTarget(p)}
                   title="Eliminar producto"
-                  className="h-8 w-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-red-50 hover:text-red-600 transition-colors"
+                  className="h-8 w-8 flex items-center justify-center rounded-lg text-on-surface-variant hover:bg-error-container hover:text-on-error-container transition-colors"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -475,6 +500,18 @@ export default function ProductsPage() {
           ))}
         </div>
       )}
+
+      {totalPages > 1 && <div className="sm:hidden h-16" />}
+
+      {/* Pagination */}
+      <ProductPagination
+        page={page}
+        totalPages={totalPages}
+        totalCount={totalCount}
+        pageSize={PAGE_SIZE}
+        onPrev={() => setPage((p) => Math.max(1, p - 1))}
+        onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+      />
 
       {/* ── Create modal ──────────────────────────────────────────────────────── */}
       <AnimatePresence>
@@ -528,5 +565,55 @@ export default function ProductsPage() {
         onCancel={() => setDeleteTarget(null)}
       />
     </div>
+  )
+}
+
+// ── Pagination ────────────────────────────────────────────────────────────────
+
+function ProductPagination({
+  page, totalPages, totalCount, pageSize, onPrev, onNext,
+}: {
+  page: number; totalPages: number; totalCount: number
+  pageSize: number; onPrev: () => void; onNext: () => void
+}) {
+  if (!Number.isFinite(totalPages) || totalPages <= 1) return null
+  const from = Math.min((page - 1) * pageSize + 1, totalCount)
+  const to   = Math.min(page * pageSize, totalCount)
+  return (
+    <>
+      {/* Desktop */}
+      <div className="hidden sm:flex items-center justify-between mt-4 text-[13px] text-on-surface-variant">
+        <span>Mostrando {from}–{to} de {totalCount}</span>
+        <div className="flex items-center gap-1">
+          <button onClick={onPrev} disabled={page <= 1}
+            className="flex items-center gap-1 px-3 py-1.5 rounded-xl hover:bg-surface-container transition-colors disabled:opacity-30 disabled:cursor-not-allowed font-medium">
+            <ChevronLeft className="h-4 w-4" /> Anterior
+          </button>
+          <span className="px-3 py-1.5 rounded-xl bg-surface-container font-semibold text-on-surface text-[12px]">
+            {page} / {totalPages}
+          </span>
+          <button onClick={onNext} disabled={page >= totalPages}
+            className="flex items-center gap-1 px-3 py-1.5 rounded-xl hover:bg-surface-container transition-colors disabled:opacity-30 disabled:cursor-not-allowed font-medium">
+            Siguiente <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile — fixed above bottom nav */}
+      <div
+        className="sm:hidden fixed inset-x-0 z-30 flex items-center justify-between px-4 py-2 bg-white/90 backdrop-blur-xl border-t border-slate-200/60"
+        style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }}
+      >
+        <button onClick={onPrev} disabled={page <= 1}
+          className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-surface-container text-[13px] font-semibold text-on-surface disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
+          <ChevronLeft className="h-4 w-4" /> Anterior
+        </button>
+        <span className="text-[12px] font-semibold text-on-surface-variant">{page} / {totalPages}</span>
+        <button onClick={onNext} disabled={page >= totalPages}
+          className="flex items-center gap-1.5 h-9 px-4 rounded-xl bg-surface-container text-[13px] font-semibold text-on-surface disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
+          Siguiente <ChevronRight className="h-4 w-4" />
+        </button>
+      </div>
+    </>
   )
 }

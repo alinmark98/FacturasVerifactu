@@ -1,11 +1,70 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { ShieldCheck, Hash, CheckCircle2, AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ShieldCheck, Hash, CheckCircle2, AlertTriangle, ChevronLeft, ChevronRight, Info } from 'lucide-react'
 import { Badge } from '../../components/ui/Badge'
-import { useVeriFactuLedger, LEDGER_PAGE_SIZE } from '../../hooks/useInvoices'
+import { useVeriFactuLedger } from '../../hooks/useInvoices'
 import { formatDate, formatHash, formatEuro } from '../../utils/formatters'
 import { isPlanForbiddenError } from '../../utils/planGate'
 import PlanUpgradeBanner from '../../components/ui/PlanUpgradeBanner'
+import type { LedgerEntry } from '../../types/invoice.types'
+
+function AeatStateBadge({ entry }: { entry: LedgerEntry }) {
+  const s = entry.submissionState
+
+  if (s === 'Accepted' || entry.aeatCsv)
+    return <Badge variant="success" dot>Aceptada</Badge>
+  if (s === 'AcceptedWithWarnings')
+    return <Badge variant="warning" dot>Aceptada con avisos</Badge>
+  if (s === 'Submitted')
+    return <Badge variant="info" dot>Enviada</Badge>
+  if (s === 'Rejected')
+    return (
+      <div className="flex flex-col gap-1">
+        <Badge variant="danger" dot>Rechazada</Badge>
+        {entry.aeatResponseJson && (
+          <AeatErrorHint raw={entry.aeatResponseJson} />
+        )}
+      </div>
+    )
+  if (s === 'Error')
+    return (
+      <div className="flex flex-col gap-1">
+        <Badge variant="danger" dot>Error</Badge>
+        {entry.aeatResponseJson && (
+          <AeatErrorHint raw={entry.aeatResponseJson} />
+        )}
+      </div>
+    )
+  return <Badge variant="neutral">Pendiente</Badge>
+}
+
+function AeatErrorHint({ raw }: { raw: string }) {
+  const [open, setOpen] = useState(false)
+  let msg = ''
+  try {
+    const parsed = JSON.parse(raw)
+    msg = parsed?.Description ?? parsed?.Estado ?? parsed?.Error ?? parsed?.Raw ?? ''
+    if (typeof msg !== 'string') msg = ''
+    if (msg.startsWith('<')) msg = '' // HTML blob — not user-friendly
+  } catch { /* ignore */ }
+
+  if (!msg) return null
+  return (
+    <div className="text-xs text-red-600 max-w-[180px]">
+      {open ? (
+        <button onClick={() => setOpen(false)} className="flex items-start gap-1 text-left hover:text-red-800">
+          <Info className="h-3 w-3 mt-0.5 flex-shrink-0" />
+          <span>{msg}</span>
+        </button>
+      ) : (
+        <button onClick={() => setOpen(true)} className="flex items-center gap-1 hover:text-red-800 underline decoration-dotted">
+          <Info className="h-3 w-3 flex-shrink-0" />
+          Ver motivo
+        </button>
+      )}
+    </div>
+  )
+}
 
 export default function VeriFactuLedgerPage() {
   // CA-003: cursor stack — each entry is an afterSequence value.
@@ -57,24 +116,41 @@ export default function VeriFactuLedgerPage() {
   return (
     <div>
       {/* Header */}
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Registro de facturas</h1>
-          <p className="text-gray-500 text-sm mt-0.5">
-            Historial inmutable de todas las facturas emitidas.
-            {entries.length > 0 && ` ${entries.length} registro${entries.length !== 1 ? 's' : ''} en esta página.`}
-          </p>
+      <div className="mb-6">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-[2.75rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">Registro de facturas</h1>
+            <p className="text-[13px] sm:text-[15px] text-on-surface-variant mt-1.5 sm:mt-2">
+              Historial inmutable de todas las facturas emitidas.
+              {entries.length > 0 && ` ${entries.length} registro${entries.length !== 1 ? 's' : ''} en esta página.`}
+            </p>
+          </div>
+
+          {/* Desktop button — inline */}
+          <button
+            onClick={verifyChain}
+            disabled={verifying || !entries.length || isFetching}
+            className="hidden sm:flex flex-shrink-0 items-center gap-2 h-9 px-4 rounded-xl border border-outline-variant/20 bg-surface text-[13px] font-medium text-on-surface hover:bg-surface-container hover:border-outline-variant/40 transition-all disabled:opacity-50"
+          >
+            {verifying ? (
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            ) : (
+              <ShieldCheck className="h-4 w-4 text-on-surface-variant flex-shrink-0" />
+            )}
+            Verificar cadena
+          </button>
         </div>
 
+        {/* Mobile button — full width below text */}
         <button
           onClick={verifyChain}
           disabled={verifying || !entries.length || isFetching}
-          className="flex items-center gap-2 h-9 px-4 rounded-lg border border-gray-200 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-all disabled:opacity-50"
+          className="sm:hidden mt-3 w-full flex items-center justify-center gap-2 h-10 rounded-xl border border-outline-variant/20 bg-surface text-[13px] font-medium text-on-surface hover:bg-surface-container transition-all disabled:opacity-50"
         >
           {verifying ? (
-            <div className="h-4 w-4 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
+            <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           ) : (
-            <ShieldCheck className="h-4 w-4 text-gray-400" />
+            <ShieldCheck className="h-4 w-4 text-on-surface-variant flex-shrink-0" />
           )}
           Verificar cadena
         </button>
@@ -115,95 +191,162 @@ export default function VeriFactuLedgerPage() {
         </motion.div>
       )}
 
-      {/* Ledger table */}
+      {/* Ledger */}
       {isLoading ? (
         <div className="flex items-center justify-center h-48">
-          <div className="h-5 w-5 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
+          <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
         </div>
       ) : (
-        <div className="card overflow-hidden">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-gray-100">
-                {['Pos.', 'Factura', 'Fecha', 'Importe', 'Hash', 'AEAT'].map((h) => (
-                  <th key={h} className="text-left px-5 py-3.5 text-xs font-medium text-gray-400 uppercase tracking-wide">
-                    {h}
-                  </th>
+        <>
+          {/* ── Desktop table (sm+) ── */}
+          <div className="hidden sm:block bg-surface-container-lowest rounded-2xl border border-outline-variant/10 overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-outline-variant/10">
+                  {['Pos.', 'Factura', 'Fecha', 'Importe', 'Hash', 'AEAT'].map((h) => (
+                    <th key={h} className="text-left px-5 py-3.5 text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className={`divide-y divide-outline-variant/5 transition-opacity ${isFetching ? 'opacity-60' : ''}`}>
+                {entries.map((entry, i) => (
+                  <motion.tr
+                    key={entry.recordId}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ delay: i * 0.015 }}
+                    className="hover:bg-surface-container/50 transition-colors"
+                  >
+                    <td className="px-5 py-3.5">
+                      <span className="text-[12px] font-mono text-on-surface-variant">#{entry.sequenceNumber}</span>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <p className="font-semibold text-[13.5px] text-on-surface">{entry.fullNumber}</p>
+                      <p className="text-[12px] text-on-surface-variant/60">{entry.customerName}</p>
+                    </td>
+                    <td className="px-5 py-3.5 text-[13px] text-on-surface-variant">{formatDate(entry.issueDate)}</td>
+                    <td className="px-5 py-3.5 font-semibold text-[13.5px] text-on-surface tabular-nums">{formatEuro(entry.totalAmount)}</td>
+                    <td className="px-5 py-3.5">
+                      <div className="flex items-center gap-1.5">
+                        <Hash className="h-3.5 w-3.5 text-outline-variant flex-shrink-0" />
+                        <code className="text-[12px] text-on-surface-variant font-mono">
+                          {entry.contentHash ? formatHash(entry.contentHash, 6) : '—'}
+                        </code>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <AeatStateBadge entry={entry} />
+                    </td>
+                  </motion.tr>
                 ))}
-              </tr>
-            </thead>
-            <tbody className={`divide-y divide-gray-50 transition-opacity ${isFetching ? 'opacity-60' : ''}`}>
-              {entries.map((entry, i) => (
-                <motion.tr
-                  key={entry.recordId}
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ delay: i * 0.015 }}
-                  className="hover:bg-gray-50/80 transition-colors"
+              </tbody>
+            </table>
+
+            {!entries.length && !isFetching && (
+              <div className="text-center py-16 sm:py-24">
+                <ShieldCheck className="h-10 w-10 text-outline-variant mx-auto mb-3" />
+                <p className="text-[13px] text-on-surface-variant">Emite tu primera factura para ver el registro aquí.</p>
+              </div>
+            )}
+
+            {(hasPrevPage || hasNextPage) && (
+              <div className="flex items-center justify-between px-5 py-3 border-t border-outline-variant/10">
+                <button
+                  onClick={goPrev}
+                  disabled={!hasPrevPage || isFetching}
+                  className="flex items-center gap-1 h-8 px-3 rounded-lg text-[13px] text-on-surface-variant hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
-                  <td className="px-5 py-3.5">
-                    <span className="text-xs font-mono text-gray-400">#{entry.sequenceNumber}</span>
-                  </td>
-                  <td className="px-5 py-3.5">
-                    <p className="font-medium text-gray-900">{entry.fullNumber}</p>
-                    <p className="text-xs text-gray-400">{entry.customerName}</p>
-                  </td>
-                  <td className="px-5 py-3.5 text-gray-500">{formatDate(entry.issueDate)}</td>
-                  <td className="px-5 py-3.5 font-semibold text-gray-900">{formatEuro(entry.totalAmount)}</td>
-                  <td className="px-5 py-3.5">
-                    <div className="flex items-center gap-1.5">
-                      <Hash className="h-3.5 w-3.5 text-gray-300 flex-shrink-0" />
-                      <code className="text-xs text-gray-500 font-mono">
-                        {entry.contentHash ? formatHash(entry.contentHash, 6) : '—'}
-                      </code>
-                    </div>
-                  </td>
-                  <td className="px-5 py-3.5">
-                    {entry.aeatCsv ? (
-                      <Badge variant="success" dot>Aceptada</Badge>
-                    ) : entry.submissionState === 'Submitted' ? (
-                      <Badge variant="info" dot>Enviada</Badge>
-                    ) : (
-                      <Badge variant="neutral">Pendiente</Badge>
-                    )}
-                  </td>
-                </motion.tr>
-              ))}
-            </tbody>
-          </table>
+                  <ChevronLeft className="h-4 w-4" />
+                  Anterior
+                </button>
+                <span className="text-[12px] text-on-surface-variant/60">Página {pageNumber}</span>
+                <button
+                  onClick={goNext}
+                  disabled={!hasNextPage || isFetching}
+                  className="flex items-center gap-1 h-8 px-3 rounded-lg text-[13px] text-on-surface-variant hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Siguiente
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+          </div>
 
-          {!entries.length && !isFetching && (
-            <div className="text-center py-16">
-              <ShieldCheck className="h-10 w-10 text-gray-200 mx-auto mb-3" />
-              <p className="text-sm text-gray-500">
-                Emite tu primera factura para ver el registro aquí.
-              </p>
-            </div>
-          )}
+          {/* ── Mobile card list (< sm) ── */}
+          <div className={`sm:hidden space-y-3 transition-opacity ${isFetching ? 'opacity-60' : ''}`}>
+            {entries.length === 0 && !isFetching && (
+              <div className="text-center py-16">
+                <ShieldCheck className="h-10 w-10 text-outline-variant mx-auto mb-3" />
+                <p className="text-[13px] text-on-surface-variant">Emite tu primera factura para ver el registro aquí.</p>
+              </div>
+            )}
 
-          {/* Pagination controls */}
-          {(hasPrevPage || hasNextPage) && (
-            <div className="flex items-center justify-between px-5 py-3 border-t border-gray-100">
-              <button
-                onClick={goPrev}
-                disabled={!hasPrevPage || isFetching}
-                className="flex items-center gap-1 h-8 px-3 rounded-lg text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            {entries.map((entry, i) => (
+              <motion.div
+                key={entry.recordId}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.04 }}
+                className="bg-surface-container-lowest rounded-2xl border border-outline-variant/10 p-4 space-y-3"
               >
-                <ChevronLeft className="h-4 w-4" />
-                Anterior
-              </button>
-              <span className="text-xs text-gray-400">Página {pageNumber}</span>
-              <button
-                onClick={goNext}
-                disabled={!hasNextPage || isFetching}
-                className="flex items-center gap-1 h-8 px-3 rounded-lg text-sm text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                Siguiente
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-        </div>
+                {/* Row 1: position + AEAT badge */}
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-mono text-on-surface-variant bg-surface-container px-2 py-0.5 rounded-lg">
+                    #{entry.sequenceNumber}
+                  </span>
+                  <AeatStateBadge entry={entry} />
+                </div>
+
+                {/* Row 2: invoice number + customer */}
+                <div>
+                  <p className="font-semibold text-[15px] text-on-surface leading-tight">{entry.fullNumber}</p>
+                  {entry.customerName && (
+                    <p className="text-[12.5px] text-on-surface-variant mt-0.5">{entry.customerName}</p>
+                  )}
+                </div>
+
+                {/* Row 3: date + amount */}
+                <div className="flex items-center justify-between pt-1 border-t border-outline-variant/5">
+                  <span className="text-[13px] text-on-surface-variant">{formatDate(entry.issueDate)}</span>
+                  <span className="text-[14px] font-bold text-on-surface tabular-nums">{formatEuro(entry.totalAmount)}</span>
+                </div>
+
+                {/* Row 4: hash */}
+                {entry.contentHash && (
+                  <div className="flex items-center gap-1.5">
+                    <Hash className="h-3 w-3 text-outline-variant flex-shrink-0" />
+                    <code className="text-[11.5px] text-on-surface-variant font-mono">{formatHash(entry.contentHash, 8)}</code>
+                  </div>
+                )}
+              </motion.div>
+            ))}
+
+            {/* Mobile pagination */}
+            {(hasPrevPage || hasNextPage) && (
+              <div className="flex items-center justify-between pt-2">
+                <button
+                  onClick={goPrev}
+                  disabled={!hasPrevPage || isFetching}
+                  className="flex items-center gap-1 h-9 px-4 rounded-xl text-[13px] font-medium text-on-surface bg-surface-container-lowest border border-outline-variant/15 hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  Anterior
+                </button>
+                <span className="text-[12px] text-on-surface-variant/60">Página {pageNumber}</span>
+                <button
+                  onClick={goNext}
+                  disabled={!hasNextPage || isFetching}
+                  className="flex items-center gap-1 h-9 px-4 rounded-xl text-[13px] font-medium text-on-surface bg-surface-container-lowest border border-outline-variant/15 hover:bg-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                >
+                  Siguiente
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   )

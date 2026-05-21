@@ -27,7 +27,8 @@ public record InvoiceDto(
     string                      CustomerTaxId,
     string                      CustomerAddress,
     string                      CustomerPostalCode,
-    string                      CustomerCity);
+    string                      CustomerCity,
+    string?                     AeatRejectionError);  // Raw AEAT response JSON when Rejected/Error
 
 public record CreateInvoiceDto(
     Guid                              IssuerId,
@@ -75,6 +76,12 @@ public record InvoiceStatsDto(
     int     PendingInvoices,
     int     AcceptedByAeat);
 
+// CA-003: Cursor-based ledger page response
+public record LedgerPageDto(
+    IReadOnlyList<LedgerEntryDto> Items,
+    long? NextCursor,
+    bool  HasMore);
+
 // VeriFactu ledger entry — one record from the hash chain with invoice metadata
 public record LedgerEntryDto(
     Guid            RecordId,
@@ -92,4 +99,5 @@ public record LedgerEntryDto(
     SubmissionState SubmissionState,
     DateTimeOffset? SubmittedAt,
     string?         AeatCsv,
-    DateTimeOffset  CreatedAt);
+    DateTimeOffset  CreatedAt,
+    string?         AeatResponseJson);  // Full AEAT response — populated on Rejected/Error/Accepted

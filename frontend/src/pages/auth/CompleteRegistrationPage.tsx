@@ -6,14 +6,15 @@ import { z } from 'zod'
 import { Icon } from '../../components/ui/Icon'
 import { useAuthStore } from '../../store/authStore'
 import { authApi } from '../../api/auth'
+import { taxIdSchema, optionalPostalCodeSchema, optionalPhoneSchema } from '../../utils/validators'
 
 const schema = z.object({
-  taxId:        z.string().length(9, 'El NIF/CIF debe tener 9 caracteres'),
-  name:         z.string().min(1, 'Obligatorio'),
+  taxId:        taxIdSchema,
+  name:         z.string().min(1, 'Obligatorio').max(200, 'Máximo 200 caracteres'),
   tradeName:    z.string().optional(),
-  phone:        z.string().optional(),
+  phone:        optionalPhoneSchema,
   address:      z.string().optional(),
-  postalCode:   z.string().optional(),
+  postalCode:   optionalPostalCodeSchema,
   city:         z.string().optional(),
   provinceCode: z.string().optional(),
   // RGPD Art. 7 — consentimiento explícito obligatorio

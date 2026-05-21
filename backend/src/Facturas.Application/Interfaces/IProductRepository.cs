@@ -13,6 +13,13 @@ public interface IProductRepository
     Task<IReadOnlyList<Product>> GetByIssuerAsync(
         Guid issuerId, string? search, CancellationToken ct = default);
 
+    Task<(IReadOnlyList<Product> Items, int Total)> GetPagedAsync(
+        Guid issuerId,
+        string? search,
+        int page,
+        int pageSize,
+        CancellationToken ct = default);
+
     Task AddAsync(Product product, CancellationToken ct = default);
 
     /// <summary>

@@ -38,10 +38,23 @@ export interface UpdateProductRequest {
   sku?:         string
 }
 
+export interface PagedProducts {
+  items:      ProductSummary[]
+  total:      number
+  page:       number
+  pageSize:   number
+  totalPages: number
+}
+
 export const productsApi = {
   list: async (params: { issuerId: string; search?: string }): Promise<ProductSummary[]> => {
     const { data } = await apiClient.get<ProductSummary[]>('/products', { params })
     return data
+  },
+
+  listPaged: async (params: { issuerId: string; search?: string; page: number; pageSize: number }): Promise<PagedProducts> => {
+    const { data } = await apiClient.get('/products', { params })
+    return { ...data, totalPages: Math.ceil(data.total / data.pageSize) }
   },
 
   getById: async (id: string): Promise<ProductSummary> => {

@@ -20,7 +20,7 @@ export default function PrivacyPage() {
             <h2 className="text-base font-semibold text-on-surface">1. Responsable del tratamiento</h2>
             <div className="text-sm text-on-surface-variant leading-relaxed space-y-1">
               <p><strong>Denominación:</strong> FacturasApp (pendiente de inscripción en el Registro Mercantil)</p>
-              <p><strong>NIF:</strong> PENDIENTE-NIF-FABRICANTE</p>
+              <p><strong>NIF:</strong> {/* 🔧 PENDIENTE: insertar NIF definitivo antes de lanzamiento */}PENDIENTE</p>
               <p><strong>Domicilio:</strong> España</p>
               <p><strong>Contacto DPD:</strong> privacy@facturas.app</p>
             </div>
@@ -33,6 +33,7 @@ export default function PrivacyPage() {
               <ul className="list-disc pl-5 space-y-1">
                 <li><strong>Identificación y contacto:</strong> nombre, razón social, NIF/CIF, dirección fiscal, teléfono, correo electrónico.</li>
                 <li><strong>Datos fiscales:</strong> facturas emitidas y recibidas, importes, tipos de IVA aplicados.</li>
+                <li><strong>Datos de pago:</strong> historial de suscripción y facturación (plan, importe, fecha). Los datos de tarjeta de crédito/débito son procesados exclusivamente por Stripe, Inc. y no son almacenados en nuestros sistemas.</li>
                 <li><strong>Datos de acceso:</strong> dirección IP, registros de sesión, tokens de autenticación (HttpOnly, no accesibles por JavaScript).</li>
                 <li><strong>Datos de terceros:</strong> datos de clientes y proveedores introducidos por el usuario en su calidad de responsable del tratamiento.</li>
               </ul>
@@ -51,6 +52,7 @@ export default function PrivacyPage() {
                 </thead>
                 <tbody className="divide-y divide-outline-variant/10">
                   <tr><td className="py-2 pr-4">Prestación del servicio de facturación</td><td className="py-2">Ejecución de contrato (Art. 6.1.b RGPD)</td></tr>
+                  <tr><td className="py-2 pr-4">Gestión de suscripción y cobro</td><td className="py-2">Ejecución de contrato (Art. 6.1.b RGPD)</td></tr>
                   <tr><td className="py-2 pr-4">Cumplimiento obligaciones fiscales (VeriFactu)</td><td className="py-2">Obligación legal (Art. 6.1.c RGPD · RD 1007/2023)</td></tr>
                   <tr><td className="py-2 pr-4">Envío de comunicaciones del servicio</td><td className="py-2">Interés legítimo (Art. 6.1.f RGPD)</td></tr>
                   <tr><td className="py-2 pr-4">Mejora del producto (datos anonimizados)</td><td className="py-2">Interés legítimo (Art. 6.1.f RGPD)</td></tr>
@@ -71,9 +73,41 @@ export default function PrivacyPage() {
           <section className="space-y-3">
             <h2 className="text-base font-semibold text-on-surface">5. Destinatarios y transferencias internacionales</h2>
             <p className="text-sm text-on-surface-variant leading-relaxed">
-              Los datos no se ceden a terceros salvo obligación legal (p. ej. AEAT mediante el protocolo VeriFactu SOAP).
-              Los proveedores de infraestructura (hosting, base de datos) actúan como encargados del tratamiento con contratos
-              DPA conforme al RGPD Art. 28. No se realizan transferencias internacionales fuera del EEE.
+              Los datos no se ceden a terceros salvo obligación legal (p. ej. AEAT mediante el protocolo VeriFactu SOAP) o
+              en los casos indicados a continuación, donde los terceros actúan como encargados del tratamiento con contratos
+              DPA conforme al RGPD Art. 28:
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-on-surface-variant border-collapse mt-2">
+                <thead>
+                  <tr className="border-b border-outline-variant/20">
+                    <th className="text-left py-2 pr-4 font-semibold text-on-surface">Encargado</th>
+                    <th className="text-left py-2 pr-4 font-semibold text-on-surface">Finalidad</th>
+                    <th className="text-left py-2 font-semibold text-on-surface">Ubicación / Garantías</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-variant/10">
+                  <tr>
+                    <td className="py-2 pr-4 font-medium">Stripe, Inc.</td>
+                    <td className="py-2 pr-4">Procesamiento de pagos y gestión de suscripción</td>
+                    <td className="py-2">EEUU · SCCs (Decisión UE 2021/914)</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-4 font-medium">Proveedor de hosting</td>
+                    <td className="py-2 pr-4">Infraestructura y almacenamiento</td>
+                    <td className="py-2">EEE · DPA conforme RGPD Art. 28</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 pr-4 font-medium">AEAT</td>
+                    <td className="py-2 pr-4">Registro VeriFactu (obligación legal)</td>
+                    <td className="py-2">España · Obligación legal Art. 6.1.c RGPD</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="text-sm text-on-surface-variant leading-relaxed mt-2">
+              Los datos de tarjeta de crédito/débito son procesados directamente por Stripe y nunca transitan ni se
+              almacenan en nuestros servidores. Stripe está certificado PCI DSS nivel 1.
             </p>
           </section>
 

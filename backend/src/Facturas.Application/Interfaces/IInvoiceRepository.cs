@@ -36,6 +36,9 @@ public interface IInvoiceRepository
     Task<(int IssuedThisMonth, decimal AmountThisMonth, int Pending, int Accepted)> GetStatsAsync(
         Guid issuerId, CancellationToken ct = default);
 
+    /// <summary>Loads multiple invoices with their Customer navigation property in one query.</summary>
+    Task<IReadOnlyList<Invoice>> GetByIdsWithCustomerAsync(IEnumerable<Guid> ids, CancellationToken ct = default);
+
     Task AddAsync(Invoice invoice, CancellationToken ct = default);
     // NOTE: No Delete — VeriFactu immutability enforced at domain + DB level.
     // Status transitions are persisted via SaveChangesAsync on the tracked entity.

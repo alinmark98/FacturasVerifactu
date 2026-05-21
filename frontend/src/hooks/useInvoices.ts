@@ -89,13 +89,35 @@ export function useCancelInvoice() {
   })
 }
 
+export function useVoidInvoice() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => invoicesApi.voidInvoice(id),
+    onSuccess: (_, id) => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.detail(id) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.all })
+    },
+  })
+}
+
+export function useDuplicateInvoice() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => invoicesApi.duplicate(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.all })
+    },
+  })
+}
+
 export const LEDGER_PAGE_SIZE = 50
 
-export function useVeriFactuLedger(page = 1) {
+// CA-003: cursor-based ledger hook. afterSequence=0 fetches the first page.
+export function useVeriFactuLedger(afterSequence = 0) {
   const issuerId = useAuthStore((s) => s.user?.tenantId ?? '')
   return useQuery({
-    queryKey: [...QUERY_KEYS.ledger(issuerId), page],
-    queryFn:  () => invoicesApi.getLedger({ issuerId, page, pageSize: LEDGER_PAGE_SIZE }),
+    queryKey: [...QUERY_KEYS.ledger(issuerId), afterSequence],
+    queryFn:  () => invoicesApi.getLedger({ issuerId, afterSequence, pageSize: LEDGER_PAGE_SIZE }),
     enabled:  !!issuerId,
     placeholderData: (prev) => prev,
   })

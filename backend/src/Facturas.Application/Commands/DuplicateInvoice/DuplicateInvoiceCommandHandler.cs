@@ -115,6 +115,7 @@ public sealed class DuplicateInvoiceCommandHandler
             invoice.Notes, invoice.RectifiedInvoiceId, invoice.RectificationReason,
             invoice.CreatedAt, lineDtos,
             customer.Name, customer.TaxId,
-            customer.Address, customer.PostalCode, customer.City);
+            customer.Address, customer.PostalCode, customer.City,
+            AeatRejectionError: null);
     }
 }

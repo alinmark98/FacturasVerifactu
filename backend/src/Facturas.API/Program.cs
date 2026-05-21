@@ -343,16 +343,33 @@ try
 
     // ── Forwarded headers (reverse proxy support) ─────────────────────────────
     // Required to get the real client IP when behind nginx/CloudFlare/load balancer.
-    // SECURITY: Only trust X-Forwarded-For from known proxy IPs in production.
+    // CA-005 FIX: KnownProxies now loaded from ReverseProxy:KnownProxies config.
+    // Only X-Forwarded-For from listed IPs is trusted. An empty list means XFF is
+    // ignored and Connection.RemoteIpAddress is used directly.
     builder.Services.Configure<ForwardedHeadersOptions>(options =>
     {
         options.ForwardedHeaders =
             ForwardedHeaders.XForwardedFor |
             ForwardedHeaders.XForwardedProto;
-        // In production, restrict to known proxy CIDR ranges.
-        // For now, clear the defaults so any proxy is trusted (update before prod).
         options.KnownNetworks.Clear();
         options.KnownProxies.Clear();
+
+        var knownProxyIps = builder.Configuration
+            .GetSection("ReverseProxy:KnownProxies")
+            .Get<string[]>() ?? [];
+
+        foreach (var rawIp in knownProxyIps)
+        {
+            if (System.Net.IPAddress.TryParse(rawIp, out var ip))
+                options.KnownProxies.Add(ip);
+            else
+                Log.Warning("ReverseProxy:KnownProxies: '{Ip}' is not a valid IP — skipped", rawIp);
+        }
+
+        if (knownProxyIps.Length == 0 && !builder.Environment.IsDevelopment())
+            Log.Warning(
+                "ReverseProxy:KnownProxies is empty — X-Forwarded-For will NOT be trusted. " +
+                "Add your proxy/LB IPs in appsettings.Production.json or as env vars.");
     });
 
     // ═════════════════════════════════════════════════════════════════════════

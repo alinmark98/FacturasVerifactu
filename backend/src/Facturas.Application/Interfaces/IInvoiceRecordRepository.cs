@@ -20,5 +20,15 @@ public interface IInvoiceRecordRepository
     Task<IReadOnlyList<InvoiceRecord>> GetByInvoiceIdsAsync(IEnumerable<Guid> invoiceIds, CancellationToken ct = default);
 
     Task<IReadOnlyList<InvoiceRecord>> GetPendingSubmissionsAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// CA-003: Cursor-based page of ledger records for an issuer.
+    /// Returns at most <paramref name="pageSize"/> records whose SequenceNumber
+    /// is strictly greater than <paramref name="afterSequence"/>, ordered ascending.
+    /// Caller checks <c>result.Count == pageSize</c> to know whether more pages exist.
+    /// </summary>
+    Task<IReadOnlyList<InvoiceRecord>> GetByIssuerAfterSequenceAsync(
+        Guid issuerId, long afterSequence, int pageSize, CancellationToken ct = default);
+
     Task AddAsync(InvoiceRecord record, CancellationToken ct = default);
 }

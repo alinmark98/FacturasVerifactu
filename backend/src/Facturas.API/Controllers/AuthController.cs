@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using Konscious.Security.Cryptography;
 using Facturas.Application.Interfaces;
 using Facturas.Domain.Entities;
 using Facturas.Domain.Enums;
@@ -81,6 +82,17 @@ public sealed class AuthController : ControllerBase
 
         if (!user.IsActive)
             return Unauthorized(new { error = "Esta cuenta está desactivada. Contacta con el administrador." });
+
+        // SEC-001: Transparent Argon2id upgrade — if the stored hash uses the legacy PBKDF2
+        // format (no prefix), re-hash with Argon2id on successful login.
+        // The user experiences no change; the stronger hash is stored silently.
+        if (PasswordNeedsUpgrade(user.PasswordHash))
+        {
+            user.SetPasswordHash(HashPassword(req.Password));
+            await _uow.SaveChangesAsync(ct);
+            _logger.LogInformation(
+                "Password hash upgraded from PBKDF2 to Argon2id for TenantUser {UserId}", user.Id);
+        }
 
         // If MFA is enabled, issue a short-lived pending token instead of full tokens.
         // The client must submit a valid TOTP code to POST /auth/mfa/verify to get full tokens.
@@ -939,7 +951,8 @@ public sealed class AuthController : ControllerBase
             TenantId:       user.IssuerId.ToString(),
             TenantName:     issuer?.TradeName ?? issuer?.Name ?? "",
             Roles:          [role],
-            EmailConfirmed: user.EmailConfirmed);
+            EmailConfirmed: user.EmailConfirmed,
+            MfaEnabled:     user.MfaEnabled);
     }
 
     // ── Cryptographic helpers ─────────────────────────────────────────────────
@@ -960,24 +973,86 @@ public sealed class AuthController : ControllerBase
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)))
                   .ToLowerInvariant();
 
+    // ── Password hashing — SEC-001 ────────────────────────────────────────────
+    //
+    // Format:
+    //   Argon2id (new):  "argon2id:{base64salt}:{base64hash}"
+    //   PBKDF2   (legacy): "{base64salt}:{base64hash}"   (no prefix, exactly 1 colon)
+    //
+    // Argon2id parameters (OWASP 2023):
+    //   Memory = 64 MB, Iterations = 3, Parallelism = 1, Output = 32 bytes
+    //   Upgrade path: PBKDF2 hashes are transparently re-hashed on successful login.
+
+    private const string Argon2idPrefix   = "argon2id:";
+    private const int    Argon2Memory     = 65_536; // 64 MB in kibibytes
+    private const int    Argon2Iterations = 3;
+    private const int    Argon2Threads    = 1;
+    private const int    Argon2HashLength = 32;
+
     private static string HashPassword(string password)
     {
         var salt = RandomNumberGenerator.GetBytes(16);
-        var hash = Rfc2898DeriveBytes.Pbkdf2(
-            password, salt, 100_000, HashAlgorithmName.SHA256, 32);
-        return $"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}";
+        using var argon2 = new Argon2id(Encoding.UTF8.GetBytes(password))
+        {
+            Salt              = salt,
+            MemorySize        = Argon2Memory,
+            Iterations        = Argon2Iterations,
+            DegreeOfParallelism = Argon2Threads
+        };
+        var hash = argon2.GetBytes(Argon2HashLength);
+        return $"{Argon2idPrefix}{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}";
     }
 
     private static bool VerifyPassword(string password, string stored)
     {
-        var parts = stored.Split(':');
-        if (parts.Length != 2) return false;
-        var salt     = Convert.FromBase64String(parts[0]);
-        var expected = Convert.FromBase64String(parts[1]);
-        var actual   = Rfc2898DeriveBytes.Pbkdf2(
-            password, salt, 100_000, HashAlgorithmName.SHA256, 32);
-        return CryptographicOperations.FixedTimeEquals(actual, expected);
+        if (stored.StartsWith(Argon2idPrefix, StringComparison.Ordinal))
+        {
+            // Argon2id path
+            var remainder = stored[Argon2idPrefix.Length..];
+            var parts = remainder.Split(':');
+            if (parts.Length != 2) return false;
+
+            byte[] salt, expected;
+            try
+            {
+                salt     = Convert.FromBase64String(parts[0]);
+                expected = Convert.FromBase64String(parts[1]);
+            }
+            catch { return false; }
+
+            using var argon2 = new Argon2id(Encoding.UTF8.GetBytes(password))
+            {
+                Salt              = salt,
+                MemorySize        = Argon2Memory,
+                Iterations        = Argon2Iterations,
+                DegreeOfParallelism = Argon2Threads
+            };
+            var actual = argon2.GetBytes(Argon2HashLength);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        }
+        else
+        {
+            // Legacy PBKDF2-SHA256 path (no prefix)
+            var parts = stored.Split(':');
+            if (parts.Length != 2) return false;
+
+            byte[] salt, expected;
+            try
+            {
+                salt     = Convert.FromBase64String(parts[0]);
+                expected = Convert.FromBase64String(parts[1]);
+            }
+            catch { return false; }
+
+            var actual = Rfc2898DeriveBytes.Pbkdf2(
+                password, salt, 100_000, HashAlgorithmName.SHA256, 32);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        }
     }
+
+    // Returns true if the stored hash uses the legacy PBKDF2 format (no Argon2id prefix).
+    private static bool PasswordNeedsUpgrade(string stored)
+        => !stored.StartsWith(Argon2idPrefix, StringComparison.Ordinal);
 
     private string FrontendBase()
         => _config.GetSection("Cors:AllowedOrigins")
@@ -1017,7 +1092,8 @@ public record UserDto(
     string   TenantId,
     string   TenantName,
     string[] Roles,
-    bool     EmailConfirmed = false);
+    bool     EmailConfirmed = false,
+    bool     MfaEnabled     = false);
 
 public record ForgotPasswordRequestDto(string Email);
 

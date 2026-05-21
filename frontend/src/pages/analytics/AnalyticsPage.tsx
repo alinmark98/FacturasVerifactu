@@ -6,7 +6,7 @@ import {
 } from 'recharts'
 import {
   TrendingUp, TrendingDown, Minus, Receipt, Users, FileText,
-  AlertCircle, CheckCircle, Clock, ChevronDown,
+  AlertCircle, CheckCircle, Clock, ChevronDown, ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { formatEuro } from '../../utils/formatters'
@@ -615,10 +615,11 @@ function CustomersTab({ year }: { year: number }) {
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function AnalyticsPage() {
-  const [activeTab,   setActiveTab]   = useState<TabId>('revenue')
-  const [year,        setYear]        = useState(CURRENT_YEAR)
-  const [granularity, setGranularity] = useState<'monthly' | 'quarterly'>('monthly')
-  const [quarter,     setQuarter]     = useState(CURRENT_Q)
+  const [activeTab,      setActiveTab]      = useState<TabId>('revenue')
+  const [mobileSection, setMobileSection] = useState<TabId | null>(null)
+  const [year,           setYear]          = useState(CURRENT_YEAR)
+  const [granularity,    setGranularity]   = useState<'monthly' | 'quarterly'>('monthly')
+  const [quarter,        setQuarter]       = useState(CURRENT_Q)
 
   const years = Array.from({ length: 5 }, (_, i) => CURRENT_YEAR - i)
 
@@ -627,16 +628,16 @@ export default function AnalyticsPage() {
       {/* Header */}
       <motion.div variants={item} className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-[2.25rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
+          <h1 className="text-2xl sm:text-[2.25rem] font-semibold tracking-[-0.04em] leading-none text-on-surface">
             Analíticas
           </h1>
-          <p className="text-[14px] text-on-surface-variant mt-1.5">
+          <p className="text-[13px] sm:text-[14px] text-on-surface-variant mt-1.5">
             Ingresos, estimación fiscal y métricas de negocio
           </p>
         </div>
 
-        {/* Controls */}
-        <div className="flex items-center gap-2 flex-wrap">
+        {/* Controls — desktop only; shown inside each mobile section */}
+        <div className="hidden md:flex items-center gap-2 flex-wrap">
           {/* Year selector */}
           <div className="relative">
             <select
@@ -691,27 +692,120 @@ export default function AnalyticsPage() {
         </div>
       </motion.div>
 
-      {/* Tab nav */}
-      <motion.div variants={item} className="flex gap-1 bg-surface-container rounded-2xl p-1 border border-outline-variant/10 w-fit">
-        {TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            onClick={() => setActiveTab(id)}
-            className={clsx(
-              'flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-semibold transition-all',
-              activeTab === id
-                ? 'bg-surface-container-lowest text-primary shadow-sm'
-                : 'text-on-surface-variant hover:text-on-surface',
-            )}
-          >
-            <Icon className="h-4 w-4" />
-            {label}
-          </button>
-        ))}
+      {/* Mobile: section list or section header */}
+      <motion.div variants={item} className="md:hidden">
+        {mobileSection === null ? (
+          <div className="space-y-2">
+            {TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => { setMobileSection(id); setActiveTab(id) }}
+                className="w-full flex items-center gap-4 px-5 py-4 bg-surface-container-lowest rounded-2xl border border-outline-variant/10 active:bg-surface-container transition-colors"
+              >
+                <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
+                  <Icon className="h-5 w-5 text-primary" />
+                </div>
+                <span className="flex-1 text-left text-[15px] font-medium text-on-surface">{label}</span>
+                <ChevronRight className="h-5 w-5 text-on-surface-variant/40 flex-shrink-0" />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div>
+            <button
+              type="button"
+              onClick={() => setMobileSection(null)}
+              className="flex items-center gap-1.5 mb-4 text-primary text-[14px] font-medium"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Analíticas
+            </button>
+            <div className="flex items-center justify-between gap-3 mb-5">
+              <h2 className="text-[22px] font-semibold text-on-surface">
+                {TABS.find((t) => t.id === mobileSection)?.label}
+              </h2>
+              <div className="flex items-center gap-2 flex-wrap justify-end">
+                {/* Year selector */}
+                <div className="relative">
+                  <select
+                    value={year}
+                    onChange={(e) => setYear(Number(e.target.value))}
+                    className="appearance-none pl-3 pr-8 py-2 text-sm font-medium bg-surface-container-lowest border border-outline-variant/30 rounded-xl text-on-surface focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none cursor-pointer"
+                  >
+                    {years.map((y) => <option key={y} value={y}>{y}</option>)}
+                  </select>
+                  <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-on-surface-variant pointer-events-none" />
+                </div>
+                {/* Granularity (Ingresos only) */}
+                {mobileSection === 'revenue' && (
+                  <div className="flex bg-surface-container rounded-xl p-0.5 border border-outline-variant/20">
+                    {(['monthly', 'quarterly'] as const).map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setGranularity(g)}
+                        className={clsx(
+                          'px-2.5 py-1.5 rounded-[10px] text-[11px] font-semibold transition-all',
+                          granularity === g
+                            ? 'bg-surface-container-lowest text-on-surface shadow-sm'
+                            : 'text-on-surface-variant',
+                        )}
+                      >
+                        {g === 'monthly' ? 'Mensual' : 'Trim.'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {/* Quarter (Fiscal only) */}
+                {mobileSection === 'tax' && (
+                  <div className="flex bg-surface-container rounded-xl p-0.5 border border-outline-variant/20">
+                    {[1, 2, 3, 4].map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => setQuarter(q)}
+                        className={clsx(
+                          'px-2.5 py-1.5 rounded-[10px] text-[11px] font-semibold transition-all',
+                          quarter === q
+                            ? 'bg-surface-container-lowest text-primary shadow-sm'
+                            : 'text-on-surface-variant',
+                        )}
+                      >
+                        T{q}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </motion.div>
+
+      {/* Desktop: tab bar */}
+      <motion.div variants={item} className="hidden md:block">
+        <div className="flex gap-1 bg-surface-container rounded-2xl p-1 border border-outline-variant/10">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id)}
+              className={clsx(
+                'flex-1 flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-semibold transition-all',
+                activeTab === id
+                  ? 'bg-surface-container-lowest text-primary shadow-sm'
+                  : 'text-on-surface-variant hover:text-on-surface',
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              {label}
+            </button>
+          ))}
+        </div>
       </motion.div>
 
       {/* Tab content */}
-      <motion.div variants={item}>
+      <motion.div variants={item} className={mobileSection === null ? 'hidden md:block' : ''}>
         {activeTab === 'revenue'   && <RevenueTab   year={year} granularity={granularity} />}
         {activeTab === 'tax'       && <TaxTab        year={year} quarter={quarter} />}
         {activeTab === 'invoices'  && <InvoicesTab   year={year} />}

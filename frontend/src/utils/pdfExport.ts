@@ -535,8 +535,8 @@ export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string)
       fullNumber:          invoice.invoiceNumber
                              ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
                              : isDraft ? 'BORRADOR' : 'PROFORMA',
-      disclaimerBanner:    isDraft    ? '⚠  BORRADOR — Documento no emitido. No tiene validez fiscal.'
-                         : isProforma ? '⚠  PROFORMA — Documento informativo. No tiene validez fiscal oficial.'
+      disclaimerBanner:    isDraft    ? 'BORRADOR — Documento no emitido. No tiene validez fiscal.'
+                         : isProforma ? 'PROFORMA — Documento informativo. No tiene validez fiscal oficial.'
                          :               undefined,
       issueDate:           invoice.issueDate,
       extraDate:           invoice.operationDate
@@ -564,7 +564,6 @@ export async function exportInvoicePdf(invoice: InvoiceDetail, issuerId: string)
       : `factura-borrador-${invoice.id.slice(0, 8)}.pdf`
     doc.save(filename)
   } catch (err) {
-    console.error('PDF generation failed:', err)
     alert('No se pudo generar el PDF.')
   }
 }
@@ -591,8 +590,8 @@ export async function buildInvoicePdfBlob(invoice: InvoiceDetail, issuerId: stri
     fullNumber:          invoice.invoiceNumber
                            ? `${invoice.seriesCode}-${invoice.invoiceNumber}`
                            : isDraft ? 'BORRADOR' : 'PROFORMA',
-    disclaimerBanner:    isDraft    ? '⚠  BORRADOR — Documento no emitido. No tiene validez fiscal.'
-                       : isProforma ? '⚠  PROFORMA — Documento informativo. No tiene validez fiscal oficial.'
+    disclaimerBanner:    isDraft    ? 'BORRADOR — Documento no emitido. No tiene validez fiscal.'
+                       : isProforma ? 'PROFORMA — Documento informativo. No tiene validez fiscal oficial.'
                        :               undefined,
     issueDate:           invoice.issueDate,
     extraDate:           invoice.operationDate
@@ -651,7 +650,6 @@ export async function exportQuotePdf(quote: QuoteDetail, issuerId: string): Prom
 
     doc.save(`presupuesto-${quote.seriesCode}-${quote.quoteNumber}.pdf`)
   } catch (err) {
-    console.error('PDF generation failed:', err)
     alert('No se pudo generar el PDF.')
   }
 }
@@ -745,8 +743,91 @@ export async function buildGuestInvoicePdfBlob(data: GuestPdfData): Promise<Blob
     typeDesc:          data.invoiceType === 'F2' ? 'Factura simplificada' : 'Factura ordinaria',
     typeCode:          data.invoiceType,
     fullNumber:        `${data.seriesCode}-${data.invoiceNumber}`,
-    disclaimerBanner:  '⚠  Documento no registrado en la AEAT. No tiene validez fiscal oficial.',
+    disclaimerBanner:  'Documento no registrado en la AEAT. No tiene validez fiscal oficial.',
     issueDate:       data.issueDate,
+    customerName:    data.customerName || '—',
+    customerTaxId:   data.customerTaxId || '—',
+    customerAddress: data.customerAddress || undefined,
+    lines:           data.lines.map(l => ({
+      description:         l.description,
+      quantity:            l.quantity,
+      unitPriceWithoutTax: l.unitPrice,
+      discountRate:        l.discountRate,
+      taxableBase:         l.taxable,
+      taxRate:             l.taxRate,
+      totalAmount:         l.total,
+    })),
+    totalTaxableBase,
+    totalTaxAmount,
+    totalAmount,
+    notes:         data.notes || null,
+    issuerProfile: profile,
+    logoData:      data.logoBase64 || null,
+  })
+
+  return doc.output('blob') as Blob
+}
+
+// ── Guest quote PDF ───────────────────────────────────────────────────────────
+
+export interface GuestQuotePdfData {
+  issuerName:       string
+  issuerTaxId:      string
+  issuerTradeName?: string
+  issuerAddress:    string
+  issuerPostalCode: string
+  issuerCity:       string
+  issuerEmail?:     string
+  issuerIban?:      string
+  quoteReference:   string
+  issueDate:        string
+  validUntil?:      string
+  customerName:     string
+  customerTaxId?:   string
+  customerAddress?: string
+  notes?:           string
+  lines: Array<{
+    description:  string
+    quantity:     number
+    unitPrice:    number
+    taxRate:      number
+    discountRate: number
+    taxable:      number
+    tax:          number
+    total:        number
+  }>
+  logoBase64?: string | null
+}
+
+export async function buildGuestQuotePdfBlob(data: GuestQuotePdfData): Promise<Blob> {
+  const totalTaxableBase = data.lines.reduce((s, l) => s + l.taxable, 0)
+  const totalTaxAmount   = data.lines.reduce((s, l) => s + l.tax, 0)
+  const totalAmount      = data.lines.reduce((s, l) => s + l.total, 0)
+
+  const profile: IssuerProfile = {
+    id:           '',
+    taxId:        data.issuerTaxId,
+    name:         data.issuerName,
+    tradeName:    data.issuerTradeName || undefined,
+    address:      data.issuerAddress,
+    postalCode:   data.issuerPostalCode,
+    city:         data.issuerCity,
+    provinceCode: '',
+    countryCode:  'ES',
+    email:        data.issuerEmail ?? '',
+    iban:         data.issuerIban || undefined,
+  }
+
+  const doc = await buildPdfAsync({
+    title:            'PRESUPUESTO',
+    typeDesc:         'Presupuesto',
+    typeCode:         '',
+    fullNumber:       data.quoteReference,
+    disclaimerBanner: 'Documento no fiscal. Este presupuesto no tiene validez como factura.',
+    issueDate:        data.issueDate,
+    extraDate:        data.validUntil
+      ? { label: 'Válido hasta', value: data.validUntil }
+      : undefined,
     customerName:    data.customerName || '—',
     customerTaxId:   data.customerTaxId || '—',
     customerAddress: data.customerAddress || undefined,

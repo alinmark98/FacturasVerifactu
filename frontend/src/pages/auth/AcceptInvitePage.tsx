@@ -6,13 +6,10 @@ import { z } from 'zod'
 import { Icon } from '../../components/ui/Icon'
 import { authApi } from '../../api/auth'
 import { useAuthStore } from '../../store/authStore'
+import { passwordSchema } from '../../utils/validators'
 
 const schema = z.object({
-  password: z
-    .string()
-    .min(12, 'Mínimo 12 caracteres')
-    .regex(/[A-Z]/, 'Debe incluir al menos una mayúscula')
-    .regex(/[0-9]/, 'Debe incluir al menos un número'),
+  password: passwordSchema,
   confirmPassword: z.string(),
 }).refine((d) => d.password === d.confirmPassword, {
   message: 'Las contraseñas no coinciden',

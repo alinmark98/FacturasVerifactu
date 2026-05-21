@@ -163,4 +163,19 @@ export const authApi = {
     })
     return data
   },
+
+  // ── MFA / TOTP ────────────────────────────────────────────────────────────
+
+  mfaSetup: async (): Promise<{ secret: string; otpauthUri: string }> => {
+    const { data } = await apiClient.post('/auth/mfa/setup')
+    return data
+  },
+
+  mfaVerifySetup: async (code: string): Promise<void> => {
+    await apiClient.post('/auth/mfa/verify-setup', { code })
+  },
+
+  mfaDisable: async (code: string): Promise<void> => {
+    await apiClient.post('/auth/mfa/disable', { code })
+  },
 }

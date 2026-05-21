@@ -3,6 +3,7 @@ using Facturas.Application.Commands.CreateInvoice;
 using Facturas.Application.Commands.DuplicateInvoice;
 using Facturas.Application.Commands.IssueInvoice;
 using Facturas.Application.Commands.PromoteToProforma;
+using Facturas.Application.Commands.ResetInvoiceRecord;
 using Facturas.Application.Commands.SubmitInvoiceToAEAT;
 using Facturas.Application.Commands.UpdateInvoice;
 using Facturas.Application.Commands.VoidInvoice;
@@ -235,7 +236,7 @@ public sealed class InvoicesController : ControllerBase
         if (invoice is null) return NotFound();
         if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
 
-        var command = new IssueInvoiceCommand(id, GetUserId(), GetUserEmail(), GetIpAddress());
+        var command = new IssueInvoiceCommand(id, GetUserId(), GetUserEmail(), GetIpAddress(), GetTenantId());
         var result  = await _mediator.Send(command, ct);
         return Ok(result);
     }
@@ -256,7 +257,7 @@ public sealed class InvoicesController : ControllerBase
         if (invoice is null) return NotFound();
         if (!IsSuperAdmin() && invoice.IssuerId != GetTenantId()) return NotFound();
 
-        var command = new CancelInvoiceCommand(id, body.Reason, GetUserId(), GetUserEmail(), GetIpAddress());
+        var command = new CancelInvoiceCommand(id, body.Reason, GetUserId(), GetUserEmail(), GetIpAddress(), GetTenantId());
         await _mediator.Send(command, ct);
         return NoContent();
     }
@@ -349,37 +350,35 @@ public sealed class InvoicesController : ControllerBase
     }
 
     /// <summary>
-    /// Returns the global VeriFactu ledger (all hash-chain records) for an issuer,
-    /// enriched with invoice and customer metadata.
+    /// Returns a cursor-based page of the VeriFactu ledger for an issuer.
+    /// CA-003: Use afterSequence=0 (default) for the first page.
+    /// Subsequent pages: pass the NextCursor from the previous response.
     /// </summary>
     [HttpGet("ledger")]
-    [SwaggerOperation(Summary = "Get the global VeriFactu ledger for an issuer")]
-    [ProducesResponseType(typeof(IReadOnlyList<LedgerEntryDto>), StatusCodes.Status200OK)]
+    [SwaggerOperation(Summary = "Get the global VeriFactu ledger (cursor-paged) for an issuer")]
+    [ProducesResponseType(typeof(LedgerPageDto), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetLedger(
-        [FromQuery] Guid issuerId,    // kept for API compatibility — ignored unless SuperAdmin
-        [FromQuery] int  page     = 1,
-        [FromQuery] int  pageSize = 50,
+        [FromQuery] Guid issuerId,     // kept for API compatibility — ignored unless SuperAdmin
+        [FromQuery] long afterSequence = 0,
+        [FromQuery] int  pageSize      = 50,
         CancellationToken ct = default)
     {
-        // IDOR fix: always use the tenant from the JWT, never the query param
         var tenantId = IsSuperAdmin() ? issuerId : GetTenantId();
-
         if (pageSize > 200) pageSize = 200;
 
-        var (invoices, _) = await _invoiceRepo.GetByIssuerFilteredAsync(
-            tenantId, page, pageSize, ct: ct);
+        // Primary query: records for this issuer after the cursor, ordered by sequence
+        var records = await _recordRepo.GetByIssuerAfterSequenceAsync(
+            tenantId, afterSequence, pageSize, ct);
 
-        if (!invoices.Any())
-            return Ok(Array.Empty<LedgerEntryDto>());
+        if (records.Count == 0)
+            return Ok(new LedgerPageDto([], null, false));
 
-        // Una única consulta SQL para todos los registros de la página (evita N+1)
-        var invoiceIds = invoices.Select(i => i.Id).ToList();
-        var allRecords = await _recordRepo.GetByInvoiceIdsAsync(invoiceIds, ct);
-
-        // Diccionario para join en memoria O(1)
+        // Single JOIN query to load invoices + customers for this page (no N+1)
+        var invoiceIds = records.Select(r => r.InvoiceId).Distinct().ToList();
+        var invoices   = await _invoiceRepo.GetByIdsWithCustomerAsync(invoiceIds, ct);
         var invoiceMap = invoices.ToDictionary(i => i.Id);
 
-        var result = allRecords
+        var items = records
             .Where(r => invoiceMap.ContainsKey(r.InvoiceId))
             .Select(r =>
             {
@@ -402,11 +401,45 @@ public sealed class InvoicesController : ControllerBase
                     SubmissionState: r.SubmissionState,
                     SubmittedAt:     r.SubmittedAt,
                     AeatCsv:         r.AEATCsv,
-                    CreatedAt:       r.CreatedAt);
+                    CreatedAt:       r.CreatedAt,
+                    AeatResponseJson: r.AEATResponseJson);
             })
-            .OrderBy(e => e.SequenceNumber);
+            .ToList();
 
-        return Ok(result);
+        var hasMore    = records.Count == pageSize;
+        var nextCursor = hasMore ? records[^1].SequenceNumber : (long?)null;
+
+        return Ok(new LedgerPageDto(items, nextCursor, hasMore));
+    }
+
+    /// <summary>
+    /// CL-003: Re-queues a Rejected or Error VeriFactu record for resubmission to AEAT.
+    /// Only SuperAdmin can trigger this — it bypasses normal submission flow.
+    /// The record's fiscal content (hash chain) is never modified.
+    /// </summary>
+    [HttpPost("{invoiceId:guid}/records/{recordId:guid}/reset")]
+    [Authorize(Roles = "SuperAdmin")]
+    [SwaggerOperation(Summary = "Re-queue a Rejected/Error VeriFactu record for resubmission (SuperAdmin only)")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> ResetRecord(
+        Guid invoiceId,
+        Guid recordId,
+        [FromBody] ResetRecordRequestDto body,
+        CancellationToken ct)
+    {
+        // Verify the record belongs to this invoice (basic navigation guard)
+        var records = await _recordRepo.GetByInvoiceIdAsync(invoiceId, ct);
+        if (!records.Any(r => r.Id == recordId))
+            return NotFound();
+
+        var command = new ResetInvoiceRecordCommand(
+            recordId, GetTenantId(), body.Reason,
+            GetUserId(), GetUserEmail(), GetIpAddress());
+
+        await _mediator.Send(command, ct);
+        return NoContent();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -450,3 +483,4 @@ public sealed class InvoicesController : ControllerBase
 }
 
 public record CancelInvoiceRequestDto(string Reason);
+public record ResetRecordRequestDto(string Reason);

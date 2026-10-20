@@ -14,6 +14,14 @@ export const countryName = (c: string): string => COUNTRIES[c] ?? c
 
 export interface TotalRow { label: string; value: string; kind?: 'normal' | 'muted' | 'total' }
 
+export interface PaymentView { method: string; details: string; due: string }
+
+/** IBAN en grupos de 4 para leerlo y copiarlo bien; cualquier otro texto se deja tal cual. */
+export function formatPaymentDetails(raw: string): string {
+  const compact = raw.replace(/\s+/g, '').toUpperCase()
+  return /^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(compact) ? compact.replace(/(.{4})/g, '$1 ').trim() : raw.trim()
+}
+
 export interface DocView {
   isQuote: boolean
   title: string
@@ -29,7 +37,7 @@ export interface DocView {
   rows: string[][]
   totals: TotalRow[]
   exemptionNote: string
-  payment: string[]
+  payment: PaymentView | null
   notesTitle: string
   notes: string
   footer: string
@@ -79,11 +87,9 @@ export function buildView(doc: Doc, accent: string, logo?: string): DocView {
   if (t.irpfCents !== 0) totals.push({ label: `Retención IRPF ${formatPlainNumber(t.irpfRate, 2)} %`, value: formatMoney(-t.irpfCents) })
   totals.push({ label: isQuote ? 'TOTAL PRESUPUESTADO' : 'TOTAL', value: formatMoney(t.total), kind: 'total' })
 
-  const payment: string[] = []
-  if (!isQuote || doc.paymentMethod || doc.paymentDetails) {
-    if (doc.paymentMethod) payment.push(`Forma de pago: ${PAYMENT_LABELS[doc.paymentMethod]}`)
-    if (doc.paymentDetails.trim()) payment.push(doc.paymentDetails.trim())
-  }
+  const details = formatPaymentDetails(doc.paymentDetails)
+  const due = !isQuote ? fmtDate(doc.dueDate) : ''
+  const payment: PaymentView | null = (doc.paymentMethod || details) ? { method: doc.paymentMethod ? PAYMENT_LABELS[doc.paymentMethod] : '', details, due } : null
 
   const title = isQuote ? 'PRESUPUESTO' : doc.simplified ? 'FACTURA SIMPLIFICADA' : 'FACTURA'
   const recipientEmpty = !doc.recipient.name.trim() && doc.simplified

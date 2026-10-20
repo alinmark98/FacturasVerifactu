@@ -67,17 +67,26 @@ export function DocPreview({ view }: { view: DocView }) {
               ))}
             </tbody>
           </table>
-          <div className="mt-5 ml-auto w-[340px] space-y-1.5">
+          {view.exemptionNote && <Block title="Exención / no sujeción" text={view.exemptionNote} />}
+          {view.notes && <Block title={view.notesTitle} text={view.notes} />}
+          <div className="mt-auto flex items-start justify-between gap-8 pt-8">
+            {view.payment ? (
+              <div className="min-w-0 flex-1 rounded-lg border-l-4 px-4 py-3" style={{ borderColor: a, background: `${a}12` }} data-testid="doc-payment">
+                <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Forma de pago</div>
+                {view.payment.method && <div className="mt-1 text-[14px] font-bold">{view.payment.method}</div>}
+                {view.payment.details && <div className="mt-0.5 break-words text-[14px] font-bold tabular-nums" style={{ color: a }}>{view.payment.details}</div>}
+                {view.payment.due && <div className="mt-1 text-[12px] text-slate-500">Vencimiento: {view.payment.due}</div>}
+              </div>
+            ) : <div />}
+          <div className="w-[340px] shrink-0 space-y-1.5">
             {view.totals.map((t, i) => t.kind === 'total' ? (
               <div key={i} className="mt-2 flex justify-between rounded-md px-2 py-2 text-[15px] font-bold text-white" style={{ background: a }}><span>{t.label}</span><span>{t.value}</span></div>
             ) : (
               <div key={i} className={`flex justify-between ${t.kind === 'muted' ? 'text-slate-500' : ''}`}><span>{t.label}</span><span>{t.value}</span></div>
             ))}
+            </div>
           </div>
-          {view.exemptionNote && <Block title="Exención / no sujeción" text={view.exemptionNote} />}
-          {view.payment.length > 0 && <Block title="Pago" text={view.payment.join('\n')} />}
-          {view.notes && <Block title={view.notesTitle} text={view.notes} />}
-          <div className="mt-auto pt-10 text-[10.5px] text-slate-500">
+          <div className="pt-6 text-[10.5px] text-slate-500">
             <div className="border-t border-slate-200 pt-2">{view.title} {view.number} · {view.footer}</div>
           </div>
         </div>

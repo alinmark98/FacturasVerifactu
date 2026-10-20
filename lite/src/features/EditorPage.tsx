@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, Copy, Download, Eye, FileText, Lock, MoreHorizontal, Pencil, Printer, Receipt, Trash2, TriangleAlert, UserCheck } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Download, Eye, FileText, Lock, MoreHorizontal, Pencil, Printer, Receipt, Trash2, TriangleAlert, UserCheck, Users } from 'lucide-react'
 import { computeTotals } from '../domain/calc'
 import { duplicateDocument, isPartyEmpty, partyFromClient, quoteToInvoice } from '../domain/docs'
 import { formatMoney } from '../domain/money'
@@ -37,6 +37,7 @@ export function EditorPage({ kind, id }: { kind?: DocKind; id?: string }) {
   const [tab, setTab] = useState<'edit' | 'preview'>('edit')
   const [busy, setBusy] = useState<null | 'pdf' | 'print'>(null)
   const [menu, setMenu] = useState(false)
+  const [clientQuery, setClientQuery] = useState('')
   const [savedAt, setSavedAt] = useState<string | null>(null)
   const urlSynced = useRef(!!id)
   const lastSaved = useRef<string>(doc ? JSON.stringify(doc) : '')
@@ -95,6 +96,14 @@ export function EditorPage({ kind, id }: { kind?: DocKind; id?: string }) {
   const existing = findExistingClient(data.clients, doc.recipient)
   const existingDiffers = existing && (existing.name !== doc.recipient.name || (!doc.recipient.address && existing.address))
   const lastForClient = lastDocForRecipient(all.filter((d) => d.id !== doc.id), doc.recipient)
+  const savedClients = (() => {
+    const fold = (x: string) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    const q = fold(clientQuery.trim())
+    return [...data.clients]
+      .filter((c) => !q || fold(`${c.name} ${c.taxId} ${c.city}`).includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+      .slice(0, 50)
+  })()
   const pickClient = (c: Client) => set({ recipient: partyFromClient(c) })
   const copyFromLast = () => {
     if (!lastForClient) return
@@ -162,6 +171,17 @@ export function EditorPage({ kind, id }: { kind?: DocKind; id?: string }) {
       await downloadPdf(target, settings)
       if (locked && !doc.downloadedAt) { const s = saveDoc({ ...doc, downloadedAt: new Date().toISOString() }, false); setDoc(s) }
       toast({ kind: 'ok', text: 'PDF descargado. Revisa tu carpeta de descargas.' })
+    } catch (e) {
+      toast({ kind: 'error', text: `No se pudo generar el PDF: ${(e as Error).message}` })
+    } finally { setBusy(null) }
+  }
+
+  /** Descarga el PDF de una factura sin emitirla (no la bloquea ni consume el número). */
+  const onDownloadDraft = async () => {
+    setBusy('pdf')
+    try {
+      await downloadPdf(doc, settings)
+      toast({ kind: 'ok', text: 'PDF descargado. La factura sigue como borrador, sin emitir.' })
     } catch (e) {
       toast({ kind: 'error', text: `No se pudo generar el PDF: ${(e as Error).message}` })
     } finally { setBusy(null) }
@@ -282,6 +302,17 @@ export function EditorPage({ kind, id }: { kind?: DocKind; id?: string }) {
           )}
 
           <Card title="Cliente" subtitle={isInvoice && !doc.simplified ? 'Para una factura completa necesitas su NIF y dirección.' : undefined}>
+            {!locked && data.clients.length > 0 && (
+              <div className="mb-4">
+                <Field label="Elegir cliente guardado">
+                  {({ id }) => (
+                    <AutoInput id={id} value={clientQuery} onChange={setClientQuery} suggestions={savedClients} placeholder={`Buscar entre tus ${data.clients.length} clientes (nombre, NIF o ciudad)`}
+                      onPick={(c: Client) => { pickClient(c); setClientQuery('') }}
+                      renderItem={(c: Client) => (<div className="flex justify-between gap-3"><span className="flex min-w-0 items-center gap-2"><Users size={14} className="shrink-0 text-ink-mute" /><span className="truncate font-medium">{c.name}</span></span><span className="shrink-0 text-xs text-ink-mute">{c.taxId || c.city}</span></div>)} />
+                  )}
+                </Field>
+              </div>
+            )}
             {isInvoice && (
               <label className="mb-3 flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={doc.simplified} disabled={locked} onChange={(e) => set({ simplified: e.target.checked })} className="h-4 w-4 rounded border-stone-300" />
@@ -422,6 +453,7 @@ export function EditorPage({ kind, id }: { kind?: DocKind; id?: string }) {
             <div className="whitespace-nowrap text-xl font-bold tabular-nums" data-testid="grand-total">{formatMoney(totals.total)}</div>
           </div>
           {!locked && <button className="btn-secondary" onClick={save} aria-label="Guardar"><Check size={16} /><span className="hidden sm:inline"> Guardar</span></button>}
+          {isInvoice && !locked && <button className="btn-secondary" onClick={onDownloadDraft} disabled={busy !== null} aria-label="Descargar PDF sin emitir" title="Descargar PDF sin emitir la factura"><Download size={16} /><span className="hidden sm:inline"> PDF sin emitir</span></button>}
           <button className="btn-primary" onClick={onDownload} disabled={busy !== null} data-testid="primary-action">
             {busy === 'pdf' ? 'Generando…' : (<><Download size={16} /> {locked ? 'Descargar PDF' : isInvoice ? <>Emitir<span className="hidden sm:inline">&nbsp;y descargar PDF</span><span className="sm:hidden">&nbsp;PDF</span></> : 'Descargar PDF'}</>)}
           </button>

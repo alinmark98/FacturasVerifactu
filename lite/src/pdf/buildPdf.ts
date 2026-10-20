@@ -131,25 +131,6 @@ export async function renderPdf(view: DocView): Promise<Blob> {
 
   const ensure = (h: number) => { if (y + h > PAGE_H - MB) { doc.addPage(); y = 20 } }
 
-  // ── Totales (bloque indivisible) ──────────────────────────────────────────
-  const tw = 86
-  const tx = MR - tw
-  const rowH = 6
-  ensure(view.totals.length * rowH + 8)
-  for (const r of view.totals) {
-    if (r.kind === 'total') {
-      doc.setFillColor(accent[0], accent[1], accent[2]); doc.roundedRect(tx - 2, y - 4.6, tw + 4, 9, 1.5, 1.5, 'F')
-      font('bold', 11); doc.setTextColor(255, 255, 255)
-      text(r.label, tx, y + 1.4); text(r.value, MR, y + 1.4, { align: 'right' })
-      y += 11
-    } else {
-      font('normal', 9); colour(r.kind === 'muted' ? MUTE : INK)
-      text(r.label, tx, y); text(r.value, MR, y, { align: 'right' })
-      y += rowH
-    }
-  }
-  y += 4
-
   // ── Bloques de texto ──────────────────────────────────────────────────────
   const textBlock = (title: string, body: string[]) => {
     const lines = body.flatMap((p) => wrap(p, MR - ML))
@@ -160,8 +141,56 @@ export async function renderPdf(view: DocView): Promise<Blob> {
     y += 4
   }
   if (view.exemptionNote) textBlock('Exención / no sujeción', [view.exemptionNote])
-  if (view.payment.length) textBlock('Pago', view.payment)
   if (view.notes) textBlock(view.notesTitle, view.notes.split('\n'))
+
+  // ── Zona final: pago (izq.) + totales (dcha.), anclada al pie de la última página ──
+  const tw = 86
+  const tx = MR - tw
+  const rowH = 6
+  const totH = view.totals.reduce((h, r) => h + (r.kind === 'total' ? 11 : rowH), 0)
+
+  const cx = ML
+  const cw = tx - ML - 8
+  const pad = 4.5
+  const tint = accent.map((c) => Math.round(255 - (255 - c) * 0.07)) as [number, number, number]
+  type PayLine = { s: string; size: number; style: 'normal' | 'bold'; col: [number, number, number]; gap: number }
+  const payLines: PayLine[] = []
+  const pay = view.payment
+  if (pay) {
+    payLines.push({ s: 'FORMA DE PAGO', size: 7, style: 'bold', col: MUTE, gap: 5 })
+    if (pay.method) payLines.push({ s: pay.method, size: 10.5, style: 'bold', col: INK, gap: 5.5 })
+    if (pay.details) {
+      font('bold', 10.5)
+      for (const l of wrap(pay.details, cw - pad * 2 - 2)) payLines.push({ s: l, size: 10.5, style: 'bold', col: accent, gap: 5.2 })
+    }
+    if (pay.due) payLines.push({ s: `Vencimiento: ${pay.due}`, size: 8.5, style: 'normal', col: MUTE, gap: 5 })
+  }
+  const cardH = pay ? payLines.reduce((h, l) => h + l.gap, 0) + pad * 2 - 1 : 0
+  const zoneH = Math.max(totH, cardH)
+
+  ensure(zoneH + 4)
+  y = Math.max(y, PAGE_H - MB - zoneH)
+
+  if (pay) {
+    doc.setFillColor(tint[0], tint[1], tint[2]); doc.roundedRect(cx, y, cw, cardH, 2, 2, 'F')
+    doc.setFillColor(accent[0], accent[1], accent[2]); doc.roundedRect(cx, y, 1.4, cardH, 0.7, 0.7, 'F')
+    let py = y + pad + 2
+    for (const l of payLines) { font(l.style, l.size); colour(l.col); text(l.s, cx + pad + 2, py); py += l.gap }
+  }
+
+  let ty = y + 4
+  for (const r of view.totals) {
+    if (r.kind === 'total') {
+      doc.setFillColor(accent[0], accent[1], accent[2]); doc.roundedRect(tx - 2, ty - 4.6, tw + 4, 9, 1.5, 1.5, 'F')
+      font('bold', 11); doc.setTextColor(255, 255, 255)
+      text(r.label, tx, ty + 1.4); text(r.value, MR, ty + 1.4, { align: 'right' })
+      ty += 11
+    } else {
+      font('normal', 9); colour(r.kind === 'muted' ? MUTE : INK)
+      text(r.label, tx, ty); text(r.value, MR, ty, { align: 'right' })
+      ty += rowH
+    }
+  }
 
   // ── Pie en todas las páginas ──────────────────────────────────────────────
   const pages = doc.getNumberOfPages()

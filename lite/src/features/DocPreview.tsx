@@ -43,7 +43,7 @@ export function DocPreview({ view }: { view: DocView }) {
               {view.tag && <div className="mt-1 text-[11px] text-slate-500">{view.tag}</div>}
             </div>
           </div>
-          <div className="mt-6 flex gap-8 border-y border-slate-200 py-3">
+          <div className="mt-6 grid grid-cols-2 gap-x-8 gap-y-3 border-y border-slate-200 py-3">
             {view.meta.map(([k, v]) => (
               <div key={k}><div className="text-[10px] uppercase tracking-wide text-slate-500">{k}</div><div className="font-bold">{v || '—'}</div></div>
             ))}

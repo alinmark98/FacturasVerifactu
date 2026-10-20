@@ -85,12 +85,15 @@ export async function renderPdf(view: DocView): Promise<Blob> {
 
   // Meta
   doc.setDrawColor(LINE[0], LINE[1], LINE[2]); doc.setLineWidth(0.3); doc.line(ML, y, MR, y); y += 6
-  const colW = (MR - ML) / Math.max(view.meta.length, 1)
+  // Rejilla de 2 columnas, la misma que Emisor / Cliente, para que todo quede alineado en vertical
+  const colX = [ML, ML + (MR - ML - 8) / 2 + 8]
+  const metaRows = Math.ceil(view.meta.length / 2)
   view.meta.forEach(([k, v], i) => {
-    font('normal', 7.5); colour(MUTE); text(k.toUpperCase(), ML + i * colW, y)
-    font('bold', 10); colour(INK); text(v, ML + i * colW, y + 5)
+    const my = y + Math.floor(i / 2) * 11
+    font('normal', 7.5); colour(MUTE); text(k.toUpperCase(), colX[i % 2], my)
+    font('bold', 10); colour(INK); text(v, colX[i % 2], my + 5)
   })
-  y += 12
+  y += metaRows * 11 + 1
   doc.line(ML, y, MR, y); y += 7
 
   // Emisor / Cliente

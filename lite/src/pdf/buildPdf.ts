@@ -212,6 +212,9 @@ export function renderDocPdf(doc: Doc, accent: string, logo?: string): Promise<B
 }
 
 export function pdfFileName(doc: Doc): string {
-  const base = `${doc.kind === 'quote' ? 'Presupuesto' : 'Factura'}-${doc.number}`.replace(/[^\w.-]+/g, '_')
-  return `${base}.pdf`
+  const clean = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '')
+  const parts = [doc.kind === 'quote' ? 'Presupuesto' : 'Factura', doc.number, doc.recipient.name, doc.issueDate]
+    .map((p) => clean(p ?? ''))
+    .filter(Boolean)
+  return `${parts.join('_')}.pdf`
 }

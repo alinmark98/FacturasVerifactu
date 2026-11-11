@@ -77,9 +77,7 @@ export async function renderPdf(view: DocView): Promise<Blob> {
 
   font('bold', 22); colour(accent)
   text(view.title, MR, y + 2, { align: 'right' })
-  font('normal', 10); colour(INK)
-  text(view.number, MR, y + 9, { align: 'right' })
-  let ry = y + 15
+  let ry = y + 9
   if (view.tag) { font('normal', 8); colour(MUTE); text(view.tag, MR, ry, { align: 'right' }); ry += 5 }
   y = Math.max(leftBottom, ry) + 4
 

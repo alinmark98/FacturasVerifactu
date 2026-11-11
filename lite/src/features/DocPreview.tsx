@@ -39,7 +39,6 @@ export function DocPreview({ view }: { view: DocView }) {
             </div>
             <div className="text-right">
               <div className="text-[32px] font-bold leading-none" style={{ color: a }}>{view.title}</div>
-              <div className="mt-2 text-sm">{view.number}</div>
               {view.tag && <div className="mt-1 text-[11px] text-slate-500">{view.tag}</div>}
             </div>
           </div>
